@@ -1073,12 +1073,19 @@ def restore_displaced_user():
     if not target_user or target_user.is_bot:
         return jsonify({'error': 'Usuario no válido o es bot'}), 400
 
-    # Remove specified bot from the league
+    # Remove specified bot from the league, capture its points first
     removed_bot = None
+    inherited_points = {}
     if bot_to_remove_id:
         bot_dm = DivisionMember.query.filter_by(league_id=league_id, user_id=bot_to_remove_id).first()
         bot_user = db.session.get(User, bot_to_remove_id)
         if bot_dm and bot_user and bot_user.is_bot:
+            inherited_points = {
+                'points_offset': bot_dm.points_offset,
+                'total_points_offset': bot_dm.total_points_offset,
+                'season_div_points': bot_dm.season_div_points,
+                'season_total_points': bot_dm.season_total_points,
+            }
             db.session.delete(bot_dm)
             removed_bot = {'user_id': bot_to_remove_id, 'username': bot_user.username}
         else:
@@ -1087,7 +1094,16 @@ def restore_displaced_user():
     # Restore user's DivisionMember (if not already there)
     existing_dm = DivisionMember.query.filter_by(league_id=league_id, user_id=target_user_id).first()
     if existing_dm:
-        return jsonify({'error': f'Usuario {target_user_id} ya está en liga {league_id}'}), 409
+        # DM exists but current_league_id may be wrong — just fix the User record
+        target_user.current_league_id = existing_dm.league_id
+        target_user.current_division = existing_dm.division
+        db.session.commit()
+        return jsonify({
+            'restored': {'user_id': target_user_id, 'username': target_user.username},
+            'action': 'fixed_league_id',
+            'league_id': existing_dm.league_id,
+            'division': existing_dm.division,
+        }), 200
 
     db.session.flush()
 
@@ -1096,10 +1112,10 @@ def restore_displaced_user():
         user_id=target_user_id,
         is_bot=False,
         division=division,
-        points_offset=0,
-        total_points_offset=0,
-        season_div_points=0,
-        season_total_points=0,
+        points_offset=inherited_points.get('points_offset', 0),
+        total_points_offset=inherited_points.get('total_points_offset', 0),
+        season_div_points=inherited_points.get('season_div_points', 0),
+        season_total_points=inherited_points.get('season_total_points', 0),
     )
     db.session.add(dm)
 
@@ -1114,6 +1130,37 @@ def restore_displaced_user():
     return jsonify({
         'restored': {'user_id': target_user_id, 'username': target_user.username},
         'removed_bot': removed_bot,
+        'inherited_points': inherited_points,
         'league_id': league_id,
         'division': division,
     }), 200
+
+
+@admin_v2_bp.route('/users/search', methods=['GET'])
+@jwt_required()
+def search_users():
+    """Busca usuarios por username o email (parcial, case-insensitive). Solo admin."""
+    user, err, code = _require_admin()
+    if err:
+        return err, code
+
+    q = request.args.get('q', '').strip()
+    if not q or len(q) < 2:
+        return jsonify({'error': 'Parámetro q requerido (mínimo 2 caracteres)'}), 400
+
+    matches = User.query.filter(
+        (User.username.ilike(f'%{q}%')) | (User.email.ilike(f'%{q}%'))
+    ).order_by(User.id).limit(30).all()
+
+    return jsonify({'users': [
+        {
+            'user_id': u.id,
+            'username': u.username,
+            'email': u.email,
+            'is_bot': u.is_bot,
+            'current_league_id': u.current_league_id,
+            'current_division': u.current_division,
+            'has_dm': DivisionMember.query.filter_by(user_id=u.id).count() > 0,
+        }
+        for u in matches
+    ]}), 200
