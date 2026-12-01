@@ -140,27 +140,35 @@ def generate_bot_predictions_v2(jornada_id):
     bot_ids_from_divisions = {
         dm.user_id for dm in DivisionMember.query.filter_by(is_bot=True).all()
     }
-    if bot_ids_from_divisions:
-        bot_ids = bot_ids_from_divisions
-    else:
-        bot_ids = {u.id for u in User.query.filter_by(is_bot=True).all()}
+    bot_ids = bot_ids_from_divisions or {u.id for u in User.query.filter_by(is_bot=True).all()}
+
+    if not bot_ids:
+        return
+
+    # Load ALL existing predictions for these bots in this jornada in one query.
+    # Checking inside the per-bot/per-match loop would trigger SQLAlchemy's
+    # autoflush before each query, which tries to INSERT pending rows and can
+    # raise an IntegrityError if any (user_id, jornada_match_id) pair already
+    # exists in the DB (e.g. from a previous partial run or division league).
+    covered = {
+        (p.user_id, p.jornada_match_id)
+        for p in PredictionV2.query.filter(
+            PredictionV2.user_id.in_(bot_ids),
+            PredictionV2.jornada_match_id.in_(jm_ids),
+        ).all()
+    }
 
     saved = 0
     for bot_id in bot_ids:
-        already_predicted = PredictionV2.query.filter_by(user_id=bot_id).filter(
-            PredictionV2.jornada_match_id.in_(jm_ids)
-        ).count()
-        if already_predicted == len(jornada_matches):
+        # Skip bots that already have a prediction for every match.
+        if all((bot_id, jm.id) in covered for jm in jornada_matches):
             continue
 
         rng = random.Random(bot_id * 1000 + jornada_id)
         units = _random_units(len(jornada_matches), MAX_UNITS, MAX_PER_MATCH)
 
         for jm, u in zip(jornada_matches, units):
-            existing = PredictionV2.query.filter_by(
-                user_id=bot_id, jornada_match_id=jm.id
-            ).first()
-            if existing:
+            if (bot_id, jm.id) in covered:
                 continue
 
             result = _pick_result_by_odds(jm, rng)
@@ -170,6 +178,7 @@ def generate_bot_predictions_v2(jornada_id):
                 predicted_result=result,
                 units_wagered=u,
             ))
+            covered.add((bot_id, jm.id))
             saved += 1
 
     db.session.commit()
