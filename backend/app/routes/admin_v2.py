@@ -274,7 +274,11 @@ def generate_bots_all():
         added = PredictionV2.query.filter(PredictionV2.jornada_match_id.in_(jm_ids)).count() - before
 
         if added and jornada.status == 'finished':
-            _recalculate_all_points(jornada)
+            try:
+                _recalculate_all_points(jornada)
+            except Exception:
+                logger.exception('[bots/generate] _recalculate_all_points jornada %d: fallo', jornada.id)
+                db.session.rollback()
 
         if added:
             detalle.append({'jornada': jornada.number, 'predicciones_creadas': added})

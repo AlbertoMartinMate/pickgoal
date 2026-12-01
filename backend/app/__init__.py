@@ -1,6 +1,7 @@
+import logging
 import os
 from datetime import timedelta
-from flask import Flask
+from flask import Flask, jsonify
 from flask_sqlalchemy import SQLAlchemy
 from flask_migrate import Migrate
 from flask_jwt_extended import JWTManager
@@ -8,6 +9,8 @@ from flask_bcrypt import Bcrypt
 from flask_cors import CORS
 from flask_mail import Mail
 from dotenv import load_dotenv
+
+logger = logging.getLogger(__name__)
 
 load_dotenv()
 
@@ -80,6 +83,14 @@ def create_app():
     @app.get('/health')
     def health():
         return {'status': 'ok'}
+
+    # Catch-all: ensures CORS headers are present even on unhandled 500s.
+    # Without this, Gunicorn intercepts the exception before Flask's after_request
+    # hooks run, so Flask-CORS never gets to add the headers.
+    @app.errorhandler(Exception)
+    def handle_unhandled_exception(e):
+        logger.exception('Unhandled exception: %s', e)
+        return jsonify({'error': 'Internal server error', 'detail': str(e)}), 500
 
     with app.app_context():
         db.create_all()
