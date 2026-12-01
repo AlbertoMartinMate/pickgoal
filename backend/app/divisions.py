@@ -320,7 +320,11 @@ def process_fase_close():
             -x['pos'],  # higher pos = worse rank = eliminated first
         ),
     )
-    to_eliminate_ids = {r['user_id'] for r in elimination_sorted[:FASE_SEGUNDA_ELIMINATION]}
+    # POLICY: only eliminate bots — real users are never removed automatically
+    to_eliminate_ids = {
+        r['user_id'] for r in elimination_sorted[:FASE_SEGUNDA_ELIMINATION]
+        if dm_segunda[r['user_id']].is_bot
+    }
     segunda_stay_ids = {r['user_id'] for r in segunda_rows} - promoted_ids - to_eliminate_ids
 
     # --- 5. Apply changes ---

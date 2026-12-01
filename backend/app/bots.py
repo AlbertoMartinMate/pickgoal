@@ -352,16 +352,12 @@ def replace_inactive_users(league_id, vuelta):
         if has_pred:
             continue
 
-        logger.info(
-            'replace_inactive_users: usuario %d (%s) inactivo — vuelta %d liga %d → sustituyendo',
+        # POLICY: never auto-replace a real user — log inactivity only
+        logger.warning(
+            'replace_inactive_users: usuario %d (%s) inactivo en vuelta %d liga %d '
+            '— omitido (política: usuarios reales nunca se sustituyen automáticamente)',
             dm.user_id, user.username, vuelta, league_id,
         )
-        new_bot_ids = replace_user_with_bot(dm.user_id)
-        replaced.append({
-            'user_id': dm.user_id,
-            'username': user.username,
-            'new_bot_ids': new_bot_ids,
-        })
 
     logger.info(
         'replace_inactive_users: %d usuario(s) sustituido(s) en vuelta %d liga %d',

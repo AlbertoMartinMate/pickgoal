@@ -1015,3 +1015,105 @@ def fix_orphan_duelos():
         'duelos_created': duelos_created,
         'still_missing': list(set(orphan_users) - {f['user_id'] for f in fixed}),
     }), 200
+
+
+@admin_v2_bp.route('/divisions/displaced-users', methods=['GET'])
+@jwt_required()
+def list_displaced_users():
+    """
+    Lista usuarios reales (is_bot=False) sin DivisionMember — fueron desplazados
+    por algún proceso automático y necesitan ser restaurados.
+    """
+    user, err, code = _require_admin()
+    if err:
+        return err, code
+
+    homeless = (
+        User.query
+        .filter_by(is_bot=False)
+        .filter(User.current_league_id.is_(None))
+        .order_by(User.id)
+        .all()
+    )
+    result = []
+    for u in homeless:
+        dm_count = DivisionMember.query.filter_by(user_id=u.id).count()
+        result.append({
+            'user_id': u.id,
+            'username': u.username,
+            'email': u.email,
+            'created_at': u.created_at.isoformat() if u.created_at else None,
+            'has_division_member': dm_count > 0,
+        })
+    return jsonify({'displaced_users': result, 'total': len(result)}), 200
+
+
+@admin_v2_bp.route('/divisions/restore-user', methods=['POST'])
+@jwt_required()
+def restore_displaced_user():
+    """
+    Restaura un usuario real desplazado a una liga de división.
+    Body: { user_id, league_id, division }
+    Elimina cualquier bot que ocupe su slot (si se indica bot_to_remove_id).
+    """
+    user, err, code = _require_admin()
+    if err:
+        return err, code
+
+    data = request.get_json() or {}
+    target_user_id = data.get('user_id')
+    league_id = data.get('league_id')
+    division = data.get('division')
+    bot_to_remove_id = data.get('bot_to_remove_id')
+
+    if not target_user_id or not league_id or not division:
+        return jsonify({'error': 'Faltan campos: user_id, league_id, division'}), 400
+
+    target_user = db.session.get(User, target_user_id)
+    if not target_user or target_user.is_bot:
+        return jsonify({'error': 'Usuario no válido o es bot'}), 400
+
+    # Remove specified bot from the league
+    removed_bot = None
+    if bot_to_remove_id:
+        bot_dm = DivisionMember.query.filter_by(league_id=league_id, user_id=bot_to_remove_id).first()
+        bot_user = db.session.get(User, bot_to_remove_id)
+        if bot_dm and bot_user and bot_user.is_bot:
+            db.session.delete(bot_dm)
+            removed_bot = {'user_id': bot_to_remove_id, 'username': bot_user.username}
+        else:
+            return jsonify({'error': f'Bot {bot_to_remove_id} no encontrado en liga {league_id}'}), 400
+
+    # Restore user's DivisionMember (if not already there)
+    existing_dm = DivisionMember.query.filter_by(league_id=league_id, user_id=target_user_id).first()
+    if existing_dm:
+        return jsonify({'error': f'Usuario {target_user_id} ya está en liga {league_id}'}), 409
+
+    db.session.flush()
+
+    dm = DivisionMember(
+        league_id=league_id,
+        user_id=target_user_id,
+        is_bot=False,
+        division=division,
+        points_offset=0,
+        total_points_offset=0,
+        season_div_points=0,
+        season_total_points=0,
+    )
+    db.session.add(dm)
+
+    target_user.current_league_id = league_id
+    target_user.current_division = division
+
+    db.session.commit()
+    logger.info(
+        'restore_displaced_user: usuario %d (%s) restaurado a liga %d div %d',
+        target_user_id, target_user.username, league_id, division,
+    )
+    return jsonify({
+        'restored': {'user_id': target_user_id, 'username': target_user.username},
+        'removed_bot': removed_bot,
+        'league_id': league_id,
+        'division': division,
+    }), 200
