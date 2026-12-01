@@ -5,6 +5,7 @@ Todos los endpoints requieren JWT y usuario admin.
 
 import logging
 import random
+import threading
 import time
 from datetime import datetime, timezone
 from flask import Blueprint, request, jsonify
@@ -14,6 +15,52 @@ from app.models import User, Match, Jornada, JornadaMatch, Season, Competition, 
 
 admin_v2_bp = Blueprint('admin_v2', __name__)
 logger = logging.getLogger(__name__)
+
+# ─── Background state for bots/generate ─────────────────────────────────────
+_bots_lock = threading.Lock()
+_bots_running = False
+
+
+def _run_bots_generate(app):
+    """Background worker: genera predicciones de bots para todas las jornadas."""
+    global _bots_running
+    from app.bots import generate_bot_predictions_v2
+    from app.scheduler import _recalculate_all_points
+
+    logger.info('[bots/generate] job iniciado')
+    try:
+        with app.app_context():
+            jornadas = Jornada.query.filter(
+                Jornada.status.in_(['upcoming', 'active', 'finished'])
+            ).all()
+            total_added = 0
+            for jornada in jornadas:
+                jm_ids = [jm.id for jm in JornadaMatch.query.filter_by(jornada_id=jornada.id).all()]
+                if not jm_ids:
+                    continue
+                before = PredictionV2.query.filter(PredictionV2.jornada_match_id.in_(jm_ids)).count()
+                try:
+                    generate_bot_predictions_v2(jornada.id)
+                except Exception:
+                    logger.exception('[bots/generate] jornada %d: fallo en generate', jornada.id)
+                    db.session.rollback()
+                    continue
+                added = PredictionV2.query.filter(PredictionV2.jornada_match_id.in_(jm_ids)).count() - before
+                if added:
+                    logger.info('[bots/generate] jornada %d: %d predicciones nuevas', jornada.number, added)
+                    total_added += added
+                if added and jornada.status == 'finished':
+                    try:
+                        _recalculate_all_points(jornada)
+                    except Exception:
+                        logger.exception('[bots/generate] jornada %d: fallo en recalculate', jornada.id)
+                        db.session.rollback()
+            logger.info('[bots/generate] job completado: %d predicciones nuevas en total', total_added)
+    except Exception:
+        logger.exception('[bots/generate] fallo inesperado en job')
+    finally:
+        with _bots_lock:
+            _bots_running = False
 
 COMP_META = {
     'PD':  {'name': 'LaLiga',                     'weight': 8,  'max_per_jornada': 4},
@@ -251,42 +298,31 @@ def close_jornada(jornada_id):
 @admin_v2_bp.route('/bots/generate', methods=['POST'])
 @jwt_required()
 def generate_bots_all():
+    global _bots_running
     user, err, code = _require_admin()
     if err:
         return err, code
 
-    from app.bots import generate_bot_predictions_v2
-    from app.scheduler import _recalculate_all_points
+    with _bots_lock:
+        if _bots_running:
+            return jsonify({'status': 'running', 'message': 'Ya hay una generación en curso'}), 202
+        _bots_running = True
 
-    jornadas = Jornada.query.filter(Jornada.status.in_(['upcoming', 'active', 'finished'])).all()
-    detalle = []
-    for jornada in jornadas:
-        jm_ids = [jm.id for jm in JornadaMatch.query.filter_by(jornada_id=jornada.id).all()]
-        if not jm_ids:
-            continue
-        before = PredictionV2.query.filter(PredictionV2.jornada_match_id.in_(jm_ids)).count()
-        try:
-            generate_bot_predictions_v2(jornada.id)
-        except Exception as e:
-            logger.exception('[bots/generate] jornada %d: fallo', jornada.id)
-            db.session.rollback()
-            continue
-        added = PredictionV2.query.filter(PredictionV2.jornada_match_id.in_(jm_ids)).count() - before
+    from flask import current_app
+    app = current_app._get_current_object()
+    t = threading.Thread(target=_run_bots_generate, args=(app,), name='bots-generate', daemon=True)
+    t.start()
 
-        if added and jornada.status == 'finished':
-            try:
-                _recalculate_all_points(jornada)
-            except Exception:
-                logger.exception('[bots/generate] _recalculate_all_points jornada %d: fallo', jornada.id)
-                db.session.rollback()
+    return jsonify({'status': 'started', 'message': 'Generación de predicciones iniciada en background'}), 202
 
-        if added:
-            detalle.append({'jornada': jornada.number, 'predicciones_creadas': added})
 
-    return jsonify({
-        'message': f'Predicciones de bots generadas en {len(detalle)} jornada(s)',
-        'detalle': detalle,
-    }), 200
+@admin_v2_bp.route('/bots/generate/status', methods=['GET'])
+@jwt_required()
+def generate_bots_status():
+    user, err, code = _require_admin()
+    if err:
+        return err, code
+    return jsonify({'running': _bots_running}), 200
 
 
 # ─── GET /api/v2/admin/weekly-checklist ─────────────────────────────────────
