@@ -195,7 +195,7 @@ def displace_bot(league_id, new_user_id=None):
     Returns a dict with displacement info, or None if no bots found.
     """
     from app import db
-    from app.models import DivisionMember, DueloCalendar, Duelo, Jornada
+    from app.models import User, DivisionMember, DueloCalendar, Duelo, Jornada
     from app.divisions import ROTATION_JORNADAS
 
     best_bot = (
@@ -224,6 +224,7 @@ def displace_bot(league_id, new_user_id=None):
 
     patched_entries = 0
     if new_user_id:
+        new_user = db.session.get(User, new_user_id)
         already = DivisionMember.query.filter_by(
             league_id=league_id, user_id=new_user_id
         ).first()
@@ -240,6 +241,9 @@ def displace_bot(league_id, new_user_id=None):
                 total_points_offset=inherited_total_points_offset,
             )
             db.session.add(dm)
+
+        if new_user and new_user.current_league_id != league_id:
+            new_user.current_league_id = league_id
 
             # Transfer Duelo records so computed standings keep the bot's record
             for duelo in Duelo.query.filter(

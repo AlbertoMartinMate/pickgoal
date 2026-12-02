@@ -350,7 +350,12 @@ def weekly_checklist():
     if current:
         jm_list = JornadaMatch.query.filter_by(jornada_id=current.id).all()
         jm_ids = [jm.id for jm in jm_list]
-        bot_ids = [u.id for u in User.query.filter_by(is_bot=True).all()]
+        # Count only bots that are active in a league (DivisionMember), which is
+        # exactly the set that generate_bot_predictions_v2 targets.  Orphan bots
+        # (displaced by real users, no DivisionMember row) are excluded from both.
+        bot_ids = list({
+            dm.user_id for dm in DivisionMember.query.filter_by(is_bot=True).all()
+        })
 
         bots_con_prediccion = 0
         if jm_ids and bot_ids:
