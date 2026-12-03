@@ -90,6 +90,10 @@ def create_app():
     # hooks run, so Flask-CORS never gets to add the headers.
     @app.errorhandler(Exception)
     def handle_unhandled_exception(e):
+        from werkzeug.exceptions import HTTPException
+        if isinstance(e, HTTPException):
+            # 404/405/400… (abort, get_or_404, rutas inexistentes) conservan su código
+            return jsonify({'error': e.name, 'detail': e.description}), e.code
         logger.exception('Unhandled exception: %s', e)
         return jsonify({'error': 'Internal server error', 'detail': str(e)}), 500
 
