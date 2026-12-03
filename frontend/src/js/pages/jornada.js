@@ -288,7 +288,12 @@ function renderUnitsCounter() {
   const el = document.getElementById('unitsCounter');
   if (!el) return;
   const over = totalUnits > MAX_UNITS;
+  const j = currentJornadaData?.jornada;
+  const jornadaLabel = j
+    ? `<span class="units-counter__jornada">Jornada ${j.number} · ${formatDayMonth(j.date_start)} – ${formatDayMonth(j.date_end)}</span>`
+    : '';
   el.innerHTML = `
+    ${jornadaLabel}
     <div class="units-counter__bar">
       <div class="units-counter__fill ${over ? 'units-counter__fill--over' : ''}" style="width:${Math.min(100, (totalUnits / MAX_UNITS) * 100)}%"></div>
     </div>

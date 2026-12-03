@@ -35,6 +35,10 @@ export async function renderAdmin(el) {
           </p>
           <button class="btn btn--ghost" id="btnGenerateBots">🤖 Generar predicciones bots</button>
           <div id="generateBotsResult"></div>
+          <h3 class="admin-section__subtitle">Bots por división</h3>
+          <div id="botsOverviewContent">
+            <div class="loading"><div class="loading__spinner"></div></div>
+          </div>
         </section>
 
         <section class="section admin-section">
@@ -108,6 +112,7 @@ export async function renderAdmin(el) {
     attachEvents(el);
     loadJornadasV2(el);
     loadWeeklyChecklist(el);
+    loadBotsOverview();
 
   } catch (err) {
     el.innerHTML = `<div class="container"><p class="form__error">Error: ${err.message}</p></div>`;
@@ -274,6 +279,60 @@ function userRow(u) {
 }
 
 // ─── Estado de la semana (checklist) ─────────────────────────────────────────
+
+function escHtml(str) {
+  return String(str ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+async function loadBotsOverview() {
+  const container = document.getElementById('botsOverviewContent');
+  if (!container) return;
+  try {
+    const data = await api.adminV2.botsOverview();
+    container.innerHTML = renderBotsOverview(data);
+  } catch (err) {
+    container.innerHTML = `<p class="form__error">Error: ${escHtml(err.message)}</p>`;
+  }
+}
+
+function renderBotsOverview({ leagues, free_bots, slots_for_new_users }) {
+  const summary = `
+    <p class="admin-section__desc">
+      Caben <strong>${slots_for_new_users}</strong> altas más (cada una sustituye a un bot).
+      Bots libres sin liga: <strong>${free_bots}</strong>.
+      ${slots_for_new_users <= 3 ? '<br><strong class="bots-overview__alert">⚠️ Quedan pocas plazas: toca abrir un nuevo grupo.</strong>' : ''}
+    </p>`;
+
+  const cards = leagues.map(l => {
+    const rows = l.bots.length
+      ? l.bots.map(b => `
+          <tr>
+            <td>${b.pos}º</td>
+            <td>${escHtml(b.username)}</td>
+            <td>${b.pts_division}</td>
+            <td>${b.pts_general.toFixed(2)}</td>
+          </tr>`).join('')
+      : '<tr><td colspan="4" class="bots-overview__empty">Sin bots: la próxima alta irá a otra liga</td></tr>';
+    return `
+      <div class="bots-overview__league">
+        <div class="bots-overview__head">
+          <strong>${escHtml(l.name)}</strong>
+          <span>División ${l.division ?? '—'}</span>
+          <span class="bots-overview__counts">
+            ${l.members}/16 · ${l.real_users} reales · ${l.bots_count} bots${l.empty_slots ? ` · ${l.empty_slots} vacías` : ''}
+          </span>
+        </div>
+        <div class="admin-table-wrapper">
+          <table class="admin-table">
+            <thead><tr><th>Pos</th><th>Bot</th><th>Pts div</th><th>Pts gen</th></tr></thead>
+            <tbody>${rows}</tbody>
+          </table>
+        </div>
+      </div>`;
+  }).join('');
+
+  return summary + `<div class="bots-overview">${cards}</div>`;
+}
 
 async function loadWeeklyChecklist(el) {
   const container = document.getElementById('weeklyChecklistContent');

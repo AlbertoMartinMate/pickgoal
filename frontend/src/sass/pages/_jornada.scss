@@ -19,6 +19,17 @@
   top: v.$navbar-h;
   z-index: 10;
 
+  flex-wrap: wrap;
+  row-gap: v.$sp-2;
+
+  &__jornada {
+    flex-basis: 100%;
+    font-size: v.$fs-xs;
+    font-weight: v.$fw-semi;
+    color: v.$text-muted;
+    letter-spacing: 0.02em;
+  }
+
   &__bar {
     flex: 1;
     height: 8px;

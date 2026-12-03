@@ -325,6 +325,67 @@ def generate_bots_status():
     return jsonify({'running': _bots_running}), 200
 
 
+# ─── GET /api/v2/admin/bots/overview ────────────────────────────────────────
+
+@admin_v2_bp.route('/bots/overview', methods=['GET'])
+@jwt_required()
+def bots_overview():
+    """
+    Bots por liga de división con su posición actual en la clasificación,
+    más huecos de bots que quedan (= plazas para nuevos usuarios) y bots
+    libres (sin liga) disponibles para abrir nuevos grupos.
+    """
+    user, err, code = _require_admin()
+    if err:
+        return err, code
+
+    from app.models import League
+    from app.divisions import get_division_standings, LEAGUE_SIZE
+
+    league_ids = [
+        lid for (lid,) in (
+            db.session.query(DivisionMember.league_id)
+            .group_by(DivisionMember.league_id)
+            .order_by(db.func.min(DivisionMember.division), DivisionMember.league_id)
+            .all()
+        )
+    ]
+    leagues = []
+    for lid in league_ids:
+        standings = get_division_standings(lid)
+        league = db.session.get(League, lid)
+        bots = [
+            {
+                'user_id': r['user_id'],
+                'username': r['username'],
+                'pos': r['pos'],
+                'pts_division': r['pts_division'],
+                'pts_general': r['pts_general'],
+            }
+            for r in standings if r['is_bot']
+        ]
+        leagues.append({
+            'league_id': lid,
+            'name': league.name if league else f'Liga {lid}',
+            'division': standings[0]['division'] if standings else None,
+            'members': len(standings),
+            'real_users': len(standings) - len(bots),
+            'bots_count': len(bots),
+            'empty_slots': max(0, LEAGUE_SIZE - len(standings)),
+            'bots': bots,
+        })
+
+    in_league = db.session.query(DivisionMember.user_id)
+    free_bots = User.query.filter(User.is_bot.is_(True), ~User.id.in_(in_league)).count()
+
+    return jsonify({
+        'leagues': leagues,
+        'free_bots': free_bots,
+        # Altas que caben antes de tener que abrir otro grupo
+        'slots_for_new_users': sum(l['bots_count'] for l in leagues),
+    }), 200
+
+
 # ─── GET /api/v2/admin/weekly-checklist ─────────────────────────────────────
 
 @admin_v2_bp.route('/weekly-checklist', methods=['GET'])

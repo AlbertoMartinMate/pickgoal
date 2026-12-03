@@ -729,3 +729,29 @@
     flex-wrap: wrap;
   }
 }
+
+// ─── Bots por división ───────────────────────────────────────────────────────
+.admin-section__subtitle {
+  font-size: v.$fs-sm;
+  font-weight: v.$fw-semi;
+  margin: v.$sp-5 0 v.$sp-2;
+}
+
+.bots-overview {
+  display: flex;
+  flex-direction: column;
+  gap: v.$sp-4;
+
+  &__head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: v.$sp-2 v.$sp-3;
+    margin-bottom: v.$sp-2;
+    font-size: v.$fs-sm;
+  }
+
+  &__counts { color: v.$text-muted; }
+  &__empty  { color: v.$warning; text-align: center; }
+  &__alert  { color: v.$warning; }
+}
