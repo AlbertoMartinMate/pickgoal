@@ -1112,6 +1112,15 @@ def restore_displaced_user():
 
     db.session.flush()
 
+    from app.divisions import LEAGUE_SIZE
+    members_now = DivisionMember.query.filter_by(league_id=league_id).count()
+    if members_now >= LEAGUE_SIZE:
+        db.session.rollback()
+        return jsonify({
+            'error': f'La liga {league_id} ya tiene {members_now} jugadores (máximo {LEAGUE_SIZE}). '
+                     'Indica un bot a quitar (bot_to_remove_id) o elige otra liga.'
+        }), 409
+
     dm = DivisionMember(
         league_id=league_id,
         user_id=target_user_id,

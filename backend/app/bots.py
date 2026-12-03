@@ -244,6 +244,7 @@ def displace_bot(league_id, new_user_id=None):
 
         if new_user and new_user.current_league_id != league_id:
             new_user.current_league_id = league_id
+            new_user.current_division = inherited_division
 
             # Transfer Duelo records so computed standings keep the bot's record
             for duelo in Duelo.query.filter(
@@ -288,6 +289,40 @@ def displace_bot(league_id, new_user_id=None):
         'new_user_id': new_user_id,
         'calendar_entries_patched': patched_entries,
     }
+
+
+def assign_new_user_to_division(user_id):
+    """
+    Place a newly registered real user in the highest division league that
+    still has bots, taking over one bot's slot via displace_bot. Leagues are
+    tried by division ascending (then league id), so División 1 fills first,
+    then División 2, then any further groups.
+    Returns displace_bot's result, or None if no league has a free bot slot.
+    """
+    from sqlalchemy import func
+    from app import db
+    from app.models import DivisionMember
+
+    league_ids = [
+        lid for (lid,) in (
+            db.session.query(DivisionMember.league_id)
+            .filter(DivisionMember.is_bot.is_(True))
+            .group_by(DivisionMember.league_id)
+            .order_by(func.min(DivisionMember.division), DivisionMember.league_id)
+            .all()
+        )
+    ]
+    for lid in league_ids:
+        result = displace_bot(league_id=lid, new_user_id=user_id)
+        if result:
+            return result
+
+    logger.error(
+        'assign_new_user_to_division: ninguna liga tiene bots libres; usuario %d '
+        'queda sin división (abrir un nuevo grupo y restaurarlo desde admin)',
+        user_id,
+    )
+    return None
 
 
 def replace_inactive_users(league_id, vuelta):
