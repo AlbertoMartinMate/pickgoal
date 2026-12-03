@@ -53,6 +53,7 @@ def create_app():
          ]}},
          supports_credentials=True)
 
+    from app import guards  # noqa: F401 — registra la protección de usuarios reales
     from app.routes.auth import auth_bp
     from app.routes.matches import matches_bp
     from app.routes.predictions import predictions_bp

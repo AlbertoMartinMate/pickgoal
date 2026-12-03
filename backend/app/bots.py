@@ -407,22 +407,33 @@ def replace_inactive_users(league_id, vuelta):
     return replaced
 
 
-def replace_user_with_bot(user_id):
+def replace_user_with_bot(user_id, *, account_deletion=False):
     """
     Replace a departing user with a new bot in all their division memberships.
     Transfers Duelo and PredictionV2 records to the bot so division standings
     remain visually unchanged. Returns list of new bot user_ids created.
     Call this BEFORE deleting the user account.
+
+    POLICY: solo para la baja voluntaria de la cuenta (account_deletion=True).
+    Ningún proceso automático puede sustituir a un usuario real.
     """
     from app import db
     from app.models import User, DivisionMember, Duelo, PredictionV2
+    from app.guards import allow_real_user_removal, RealUserRemovalError
     from werkzeug.security import generate_password_hash
     from sqlalchemy import or_
+
+    if not account_deletion:
+        raise RealUserRemovalError(
+            f'replace_user_with_bot({user_id}) solo se permite al cerrar la cuenta'
+        )
 
     user = db.session.get(User, user_id)
     if not user or user.is_bot:
         logger.warning('replace_user_with_bot: usuario %d no válido', user_id)
         return []
+
+    allow_real_user_removal(db.session, user_id)
 
     memberships = DivisionMember.query.filter_by(user_id=user_id).all()
     created_bot_ids = []

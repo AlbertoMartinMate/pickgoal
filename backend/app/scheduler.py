@@ -788,14 +788,18 @@ def cerrar_jornada(app):
 
 def check_inactive_users(app):
     """
-    Run after each jornada closes. Users with 4+ consecutive jornadas
-    without predictions are replaced by a bot and their account deleted.
-    Users with exactly 3 consecutive misses receive a push warning.
+    Run after each jornada closes. Avisa por push a los usuarios reales con
+    exactamente 3 jornadas seguidas sin pronosticar y deja en el log a los
+    que llevan 4 o más.
+
+    POLICY: nunca sustituye ni borra a un usuario real (ver app/guards.py).
+    - Solo cuentan jornadas que terminaron después del alta del usuario.
+    - Los pronósticos aleatorios (is_auto) no cuentan como actividad.
     """
     logger.info('JOB check_inactive_users — inicio')
     with app.app_context():
         from app import db
-        from app.models import User, DivisionMember, Jornada, JornadaMatch, PredictionV2, PushSubscription
+        from app.models import User, DivisionMember, Jornada, JornadaMatch, PredictionV2
 
         try:
             # Last 4 finished jornadas, most recent first
@@ -810,12 +814,10 @@ def check_inactive_users(app):
                 logger.info('check_inactive_users: sin jornadas terminadas')
                 return
 
-            # Precompute jm_ids per jornada
-            jornada_jm_ids = {}
-            for j in recent:
-                jornada_jm_ids[j.id] = [
-                    jm.id for jm in JornadaMatch.query.filter_by(jornada_id=j.id).all()
-                ]
+            jornada_jm_ids = {
+                j.id: [jm.id for jm in JornadaMatch.query.filter_by(jornada_id=j.id).all()]
+                for j in recent
+            }
 
             real_user_ids = {
                 dm.user_id
@@ -823,12 +825,17 @@ def check_inactive_users(app):
             }
 
             for user_id in real_user_ids:
+                user = db.session.get(User, user_id)
+                if not user or user.is_bot:
+                    continue
                 consecutive_misses = 0
                 for j in recent:
                     jm_ids = jornada_jm_ids.get(j.id, [])
                     if not jm_ids:
                         continue
-                    # Los pronósticos aleatorios (is_auto) no cuentan como actividad
+                    # Jornadas anteriores al alta no son "fallos"
+                    if user.created_at and j.date_end <= user.created_at:
+                        break
                     has_pred = PredictionV2.query.filter(
                         PredictionV2.user_id == user_id,
                         PredictionV2.jornada_match_id.in_(jm_ids),
@@ -838,26 +845,14 @@ def check_inactive_users(app):
                         break
                     consecutive_misses += 1
 
-                if consecutive_misses >= 4:
-                    user = db.session.get(User, user_id)
-                    if user and not user.is_bot:
-                        logger.info(
-                            'Eliminando usuario %d (%s) por %d jornadas inactivo',
-                            user_id, user.username, consecutive_misses,
-                        )
-                        try:
-                            from app.bots import replace_user_with_bot
-                            from app.routes.auth import _purge_user
-                            replace_user_with_bot(user_id)
-                            _purge_user(user_id)
-                        except Exception as e:
-                            logger.error('Error eliminando usuario %d: %s', user_id, e)
-                            db.session.rollback()
-
-                elif consecutive_misses == 3:
-                    user = db.session.get(User, user_id)
-                    if user:
-                        _push_inactivity_warning(user)
+                if consecutive_misses == 3:
+                    _push_inactivity_warning(user)
+                elif consecutive_misses >= 4:
+                    logger.warning(
+                        'check_inactive_users: usuario %d (%s) lleva %d jornadas sin pronosticar '
+                        '(no se sustituye; revisar en admin)',
+                        user_id, user.username, consecutive_misses,
+                    )
 
         except Exception as e:
             logger.error('Error en check_inactive_users: %s', e)
@@ -871,8 +866,8 @@ def _push_inactivity_warning(user):
 
         title = '⚠️ PickGoal — Aviso de inactividad'
         body = (
-            f'Hola {user.username}, llevas 3 jornadas sin predecir. '
-            'Si no participas en la próxima serás reemplazado.'
+            f'Hola {user.username}, llevas 3 jornadas sin pronosticar. '
+            'Mientras tanto jugamos por ti al azar: ¡vuelve y elige tú!'
         )
         sent = send_push_notification(user.id, title, body)
         logger.info('Push inactividad enviado a usuario %d (%d suscripciones)', user.id, sent)

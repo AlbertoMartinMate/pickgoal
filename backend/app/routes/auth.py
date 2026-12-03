@@ -222,7 +222,7 @@ def delete_account():
 
     try:
         from app.bots import replace_user_with_bot
-        replace_user_with_bot(user_id)
+        replace_user_with_bot(user_id, account_deletion=True)
         _purge_user(user_id)
     except Exception as e:
         logger.error('Error cerrando cuenta de usuario %d: %s', user_id, e)

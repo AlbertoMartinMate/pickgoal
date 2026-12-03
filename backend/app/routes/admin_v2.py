@@ -1033,10 +1033,13 @@ def list_displaced_users():
     if err:
         return err, code
 
+    # Sin DivisionMember (aunque current_league_id siga apuntando a una liga)
+    # o con current_league_id vacío.
+    has_dm = db.session.query(DivisionMember.user_id).filter(DivisionMember.user_id == User.id).exists()
     homeless = (
         User.query
-        .filter_by(is_bot=False)
-        .filter(User.current_league_id.is_(None))
+        .filter(User.is_bot.is_(False))
+        .filter(db.or_(~has_dm, User.current_league_id.is_(None)))
         .order_by(User.id)
         .all()
     )
