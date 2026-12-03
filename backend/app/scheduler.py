@@ -828,9 +828,11 @@ def check_inactive_users(app):
                     jm_ids = jornada_jm_ids.get(j.id, [])
                     if not jm_ids:
                         continue
+                    # Los pronósticos aleatorios (is_auto) no cuentan como actividad
                     has_pred = PredictionV2.query.filter(
                         PredictionV2.user_id == user_id,
                         PredictionV2.jornada_match_id.in_(jm_ids),
+                        PredictionV2.is_auto.is_(False),
                     ).first() is not None
                     if has_pred:
                         break
@@ -918,9 +920,29 @@ def _ensure_bot_predictions_v2(app):
             _run_bot_predictions_v2(app, jornada.id)
 
 
+def assign_auto_predictions_job(app):
+    """Pronóstico aleatorio para usuarios reales sin pronóstico en partidos ya bloqueados."""
+    with app.app_context():
+        from app import db
+        from app.auto_predictions import assign_auto_predictions
+        try:
+            assign_auto_predictions()
+        except Exception:
+            logger.exception('Error en assign_auto_predictions')
+            db.session.rollback()
+
+
 def init_scheduler(app):
     if scheduler.running:
         return
+
+    scheduler.add_job(
+        func=assign_auto_predictions_job,
+        args=[app],
+        trigger=IntervalTrigger(minutes=5),
+        id='assign_auto_predictions',
+        replace_existing=True,
+    )
 
     scheduler.add_job(
         func=sync_full_calendar,

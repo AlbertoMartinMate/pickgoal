@@ -77,11 +77,13 @@ def _build_duelo_matches(jornada_id, user_id, rival_id):
                 'predicted_result': my_pred.predicted_result,
                 'units_wagered': my_pred.units_wagered,
                 'points_earned': round(my_pred.points_earned or 0, 2),
+                'is_auto': bool(my_pred.is_auto),
             } if my_pred else None,
             'rival_prediction': {
                 'predicted_result': rival_pred.predicted_result,
                 'units_wagered': rival_pred.units_wagered,
                 'points_earned': round(rival_pred.points_earned or 0, 2),
+                'is_auto': bool(rival_pred.is_auto),
             } if rival_pred else None,
         })
     return result

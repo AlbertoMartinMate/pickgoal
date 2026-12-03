@@ -342,6 +342,19 @@
   }
 }
 
+// Pronóstico generado automáticamente al bloquearse el partido
+.jornada-auto-label {
+  display: inline-block;
+  margin-top: v.$sp-1;
+  padding: 1px 6px;
+  font-size: v.$fs-xs;
+  font-weight: v.$fw-semi;
+  color: v.$warning;
+  background: v.$warning-dim;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
 @keyframes jornada-blink {
   0%, 100% { opacity: 1; }
   50%       { opacity: 0.3; }

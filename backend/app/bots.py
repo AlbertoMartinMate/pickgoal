@@ -384,9 +384,11 @@ def replace_inactive_users(league_id, vuelta):
             continue
 
         # Must have no predictions at all in any of the vuelta's jornadas
+        # Los pronósticos aleatorios (is_auto) no cuentan como actividad
         has_pred = PredictionV2.query.filter(
             PredictionV2.user_id == dm.user_id,
             PredictionV2.jornada_match_id.in_(jm_ids),
+            PredictionV2.is_auto.is_(False),
         ).first() is not None
         if has_pred:
             continue

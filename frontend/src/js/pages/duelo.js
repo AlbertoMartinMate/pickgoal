@@ -240,11 +240,12 @@ function buildPastDueloHtml(info, duelo, me) {
 
   // ── Filas de partidos ─────────────────────────────────────────────────────
   const matchRows = matches.map(m => {
+    const autoMark = '<span title="Pronóstico aleatorio (no pronosticó antes del bloqueo)"> 🎲</span>';
     const myPU  = m.my_prediction
-      ? `${m.my_prediction.predicted_result} · ${m.my_prediction.units_wagered}u`
+      ? `${m.my_prediction.predicted_result} · ${m.my_prediction.units_wagered}u${m.my_prediction.is_auto ? autoMark : ''}`
       : '—';
     const rivPU = m.rival_prediction
-      ? `${m.rival_prediction.predicted_result} · ${m.rival_prediction.units_wagered}u`
+      ? `${m.rival_prediction.predicted_result} · ${m.rival_prediction.units_wagered}u${m.rival_prediction.is_auto ? autoMark : ''}`
       : (m.started ? '—' : '?');
     const score = m.result_90 != null
       ? `${m.home_score_90 ?? '?'}–${m.away_score_90 ?? '?'} (${m.result_90})`

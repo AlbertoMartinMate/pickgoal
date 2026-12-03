@@ -255,6 +255,7 @@ function matchRow(m) {
             : '<span class="score score--dash">vs</span>'
           }
           ${matchPtsLabel(m)}
+          ${m.prediction?.is_auto ? '<span class="jornada-auto-label" title="No pronosticaste antes del bloqueo: se generó un pronóstico aleatorio">🎲 Aleatorio</span>' : ''}
         </div>
         <span class="team team--away">${teamLogoHtml(m.away_logo)}${m.away_team}</span>
       </div>

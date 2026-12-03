@@ -427,6 +427,9 @@ class PredictionV2(db.Model):
     units_wagered = db.Column(db.Integer, nullable=False, default=1)  # 0-5
     points_earned = db.Column(db.Float, nullable=True)
     league_id = db.Column(db.Integer, db.ForeignKey('leagues.id'), nullable=True)
+    # Generado automáticamente al bloquearse el partido (usuario real sin pronóstico).
+    # Cuenta para puntos/duelos/stats, pero NO como actividad del usuario.
+    is_auto = db.Column(db.Boolean, nullable=False, default=False, server_default=db.false())
     created_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
@@ -441,6 +444,7 @@ class PredictionV2(db.Model):
             'units_wagered': self.units_wagered,
             'points_earned': self.points_earned,
             'league_id': self.league_id,
+            'is_auto': bool(self.is_auto),
             'created_at': self.created_at.isoformat(),
             'updated_at': self.updated_at.isoformat(),
         }
