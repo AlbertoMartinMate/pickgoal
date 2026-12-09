@@ -1,9 +1,12 @@
+import logging
 import random
 from datetime import datetime, timezone
 from flask import Blueprint, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from app import db
 from app.models import Duelo, Jornada, JornadaMatch, Match, PredictionV2, DivisionMember, User, DueloCalendar
+
+logger = logging.getLogger(__name__)
 
 duelos_bp = Blueprint('duelos_v2', __name__)
 
@@ -360,6 +363,19 @@ def assign_duelos(jornada_id, league_id):
 
     if round_in_vuelta == 1:
         _generate_calendar(league_id, vuelta)
+
+    # Ningún miembro puede quedarse sin duelo: si el calendario todavía tiene
+    # a quien ocupaba antes su hueco, no se crean los duelos de esta liga.
+    from app.divisions import calendar_problems, DivisionConsistencyError
+    missing, ghosts = calendar_problems(league_id, vuelta, round_in_vuelta)
+    if ghosts:
+        logger.warning('assign_duelos jornada %d liga %d: calendario con no miembros %s',
+                       jornada.number, league_id, ghosts)
+    if missing:
+        msg = (f'Jornada {jornada.number} liga {league_id}: miembros sin entrada en el calendario '
+               f'{missing} (en el calendario y no miembros: {ghosts})')
+        logger.error('[consistencia] %s', msg)
+        raise DivisionConsistencyError(msg)
 
     entries = DueloCalendar.query.filter_by(
         league_id=league_id,

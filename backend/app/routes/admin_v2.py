@@ -280,8 +280,12 @@ def close_jornada(jornada_id):
         return jsonify({'error': 'La jornada aún no ha terminado'}), 400
 
     from app.scheduler import _close_single_jornada
+    from app.divisions import DivisionConsistencyError
     try:
         _close_single_jornada(jornada)
+    except DivisionConsistencyError as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 409
     except Exception as e:
         logger.exception('[close] jornada %d: fallo', jornada.id)
         db.session.rollback()
@@ -440,6 +444,20 @@ def weekly_checklist():
     else:
         checklist['predicciones_bots'] = {'ok': False, 'detalle': 'Sin jornada publicada'}
         checklist['resultados_sincronizados'] = {'ok': False, 'detalle': 'Sin jornada publicada'}
+
+    # Todos los miembros de cada división tienen duelo en la jornada en curso
+    if current:
+        from app.divisions import duelo_problems
+        problems = duelo_problems(current.id)
+        sin_duelo = sorted({uid for missing, _ in problems.values() for uid in missing})
+        checklist['duelos_consistentes'] = {
+            'ok': not sin_duelo,
+            'detalle': (f'Todos los miembros tienen duelo en jornada {current.number}' if not sin_duelo else
+                        f'{len(sin_duelo)} miembro(s) sin duelo en jornada {current.number}: '
+                        f'{", ".join(map(str, sin_duelo))}'),
+        }
+    else:
+        checklist['duelos_consistentes'] = {'ok': False, 'detalle': 'Sin jornada publicada'}
 
     overdue = Jornada.query.filter(
         Jornada.status.in_(['upcoming', 'active']),
@@ -1200,6 +1218,13 @@ def restore_displaced_user():
     target_user.current_league_id = league_id
     target_user.current_division = division
 
+    # Hereda también los duelos y el calendario del bot: sin esto el usuario
+    # restaurado no tiene duelos y pierde puntos de división e historial.
+    transferred = None
+    if removed_bot:
+        from app.bots import transfer_division_slot
+        transferred = transfer_division_slot(league_id, bot_to_remove_id, target_user_id)
+
     db.session.commit()
     logger.info(
         'restore_displaced_user: usuario %d (%s) restaurado a liga %d div %d',
@@ -1209,6 +1234,7 @@ def restore_displaced_user():
         'restored': {'user_id': target_user_id, 'username': target_user.username},
         'removed_bot': removed_bot,
         'inherited_points': inherited_points,
+        'transferred': transferred,
         'league_id': league_id,
         'division': division,
     }), 200

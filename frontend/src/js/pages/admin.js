@@ -362,6 +362,7 @@ function renderChecklist(c) {
       ${checklistItem(c.predicciones_bots.ok, 'Predicciones bots generadas', c.predicciones_bots.detalle)}
       ${checklistItem(c.jornada_anterior_cerrada.ok, 'Jornada anterior cerrada', c.jornada_anterior_cerrada.detalle)}
       ${checklistItem(c.resultados_sincronizados.ok, 'Resultados sincronizados', c.resultados_sincronizados.detalle)}
+      ${c.duelos_consistentes ? checklistItem(c.duelos_consistentes.ok, 'Todos los miembros con duelo', c.duelos_consistentes.detalle) : ''}
     </div>
   `;
 }

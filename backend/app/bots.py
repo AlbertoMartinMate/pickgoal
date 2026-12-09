@@ -185,18 +185,66 @@ def generate_bot_predictions_v2(jornada_id):
     logger.info('Bot V2 predictions: %d generadas para jornada %d', saved, jornada_id)
 
 
+def transfer_division_slot(league_id, from_id, to_id):
+    """
+    Pasa el hueco de from_id a to_id dentro de una liga de división: todos sus
+    Duelo de esa liga (player1/2 y winner_id) y todas sus entradas de
+    DueloCalendar. No toca DivisionMember ni hace commit.
+
+    Toda operación que cambie quién ocupa un hueco (alta que desplaza un bot,
+    restauración de un usuario, baja de cuenta) debe pasar por aquí: si los
+    duelos y el calendario se quedan con el ocupante anterior, el nuevo miembro
+    no tiene duelos y pierde puntos e historial.
+    Devuelve {'duelos': n, 'calendar': n} con las filas cambiadas.
+    """
+    from sqlalchemy import or_
+    from app.models import Duelo, DueloCalendar
+
+    if from_id == to_id:
+        return {'duelos': 0, 'calendar': 0}
+
+    n_duelos = 0
+    for d in Duelo.query.filter(
+        Duelo.division_league_id == league_id,
+        or_(Duelo.player1_id == from_id, Duelo.player2_id == from_id),
+    ).all():
+        if d.player1_id == from_id:
+            d.player1_id = to_id
+        if d.player2_id == from_id:
+            d.player2_id = to_id
+        if d.winner_id == from_id:
+            d.winner_id = to_id
+        n_duelos += 1
+
+    n_cal = 0
+    for e in DueloCalendar.query.filter(
+        DueloCalendar.league_id == league_id,
+        or_(DueloCalendar.player1_id == from_id, DueloCalendar.player2_id == from_id),
+    ).all():
+        if e.player1_id == from_id:
+            e.player1_id = to_id
+        if e.player2_id == from_id:
+            e.player2_id = to_id
+        n_cal += 1
+
+    logger.info(
+        'transfer_division_slot liga %d: %d -> %d (%d duelos, %d entradas de calendario)',
+        league_id, from_id, to_id, n_duelos, n_cal,
+    )
+    return {'duelos': n_duelos, 'calendar': n_cal}
+
+
 def displace_bot(league_id, new_user_id=None):
     """
     Remove the highest-ranked bot from league_id when a real user joins.
     If new_user_id is provided, creates a DivisionMember for them inheriting
     the bot's division, position and season points, takes over the bot's
     Duelo records (so computed standings keep the inherited position and
-    points) and replaces the bot in the DueloCalendar of the current vuelta.
+    points) and replaces the bot in the DueloCalendar (transfer_division_slot).
     Returns a dict with displacement info, or None if no bots found.
     """
     from app import db
-    from app.models import User, DivisionMember, DueloCalendar, Duelo, Jornada
-    from app.divisions import ROTATION_JORNADAS
+    from app.models import User, DivisionMember
 
     best_bot = (
         DivisionMember.query
@@ -242,41 +290,23 @@ def displace_bot(league_id, new_user_id=None):
             )
             db.session.add(dm)
 
-        if new_user and new_user.current_league_id != league_id:
+        if new_user:
             new_user.current_league_id = league_id
             new_user.current_division = inherited_division
 
-            # Transfer Duelo records so computed standings keep the bot's record
-            for duelo in Duelo.query.filter(
-                Duelo.division_league_id == league_id,
-                Duelo.player1_id == displaced_id,
-            ).all():
-                duelo.player1_id = new_user_id
-
-            for duelo in Duelo.query.filter(
-                Duelo.division_league_id == league_id,
-                Duelo.player2_id == displaced_id,
-            ).all():
-                duelo.player2_id = new_user_id
-
-            current_jornada = (
-                Jornada.query
-                .filter(Jornada.status.in_(['upcoming', 'active']))
-                .order_by(Jornada.number.desc())
-                .first()
+        if already:
+            # Ya tenía su propio hueco: heredar también el del bot le daría
+            # dos duelos por jornada.
+            logger.warning(
+                'displace_bot: usuario %d ya era miembro de liga %d; no hereda el hueco del bot %d',
+                new_user_id, league_id, displaced_id,
             )
-            if current_jornada:
-                vuelta = (current_jornada.number - 1) // ROTATION_JORNADAS + 1
-                entries = DueloCalendar.query.filter_by(
-                    league_id=league_id, vuelta=vuelta
-                ).all()
-                for e in entries:
-                    if e.player1_id == displaced_id:
-                        e.player1_id = new_user_id
-                        patched_entries += 1
-                    if e.player2_id == displaced_id:
-                        e.player2_id = new_user_id
-                        patched_entries += 1
+        else:
+            # Siempre, aunque current_league_id ya apuntara a esta liga (usuario
+            # restaurado): duelos y calendario pasan del bot al nuevo miembro.
+            patched_entries = transfer_division_slot(
+                league_id, displaced_id, new_user_id
+            )['calendar']
 
     db.session.commit()
     logger.info(
@@ -418,7 +448,7 @@ def replace_user_with_bot(user_id, *, account_deletion=False):
     Ningún proceso automático puede sustituir a un usuario real.
     """
     from app import db
-    from app.models import User, DivisionMember, Duelo, PredictionV2
+    from app.models import User, DivisionMember, PredictionV2
     from app.guards import allow_real_user_removal, RealUserRemovalError
     from werkzeug.security import generate_password_hash
     from sqlalchemy import or_
@@ -471,18 +501,8 @@ def replace_user_with_bot(user_id, *, account_deletion=False):
         )
         db.session.add(new_dm)
 
-        # Transfer Duelo records so computed standings don't change
-        for duelo in Duelo.query.filter(
-            Duelo.division_league_id == dm.league_id,
-            Duelo.player1_id == user_id,
-        ).all():
-            duelo.player1_id = bot.id
-
-        for duelo in Duelo.query.filter(
-            Duelo.division_league_id == dm.league_id,
-            Duelo.player2_id == user_id,
-        ).all():
-            duelo.player2_id = bot.id
+        # Duelos y calendario pasan al bot para que la clasificación no cambie
+        transfer_division_slot(dm.league_id, user_id, bot.id)
 
         db.session.delete(dm)
         created_bot_ids.append(bot.id)

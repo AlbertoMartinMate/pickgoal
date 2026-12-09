@@ -141,3 +141,6 @@ logs/
 
 # Build output
 frontend/dist/
+
+# Copias de seguridad de datos de producción (reparaciones)
+backend/scripts/backups/

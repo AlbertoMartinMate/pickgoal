@@ -643,6 +643,11 @@ def _close_single_jornada(jornada):
     """
     from app import db
     from app.models import Jornada
+    from app.divisions import assert_duelos_consistent
+
+    # Si algún miembro de una división no tiene duelo, no se cierra: el cierre
+    # le dejaría sin resultado ni puntos. Se reintenta en el siguiente cron.
+    assert_duelos_consistent(jornada.id, jornada.number)
 
     # Atomic open -> finished: if the cron, the admin and a sync job race,
     # only one of them closes (and rotates divisions).

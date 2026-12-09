@@ -16,6 +16,72 @@ FASE_SEGUNDA_ELIMINATION = 2  # bottom N of Segunda removed (prefer bots)
 FASE_PRIMERA_BOTS = 2         # bots added to Primera to fill freed spots
 
 
+class DivisionConsistencyError(RuntimeError):
+    """Un miembro de una división se quedaría sin duelo en una jornada."""
+
+
+def _members_of(league_id):
+    from app.models import DivisionMember
+    return {dm.user_id for dm in DivisionMember.query.filter_by(league_id=league_id).all()}
+
+
+def calendar_problems(league_id, vuelta, round_number):
+    """
+    Compara los miembros de la liga con una ronda del DueloCalendar.
+    Devuelve (missing, ghosts): miembros sin entrada en la ronda y jugadores
+    del calendario que ya no son miembros (huecos de bots quitados).
+    """
+    from app.models import DueloCalendar
+    players = set()
+    for e in DueloCalendar.query.filter_by(
+        league_id=league_id, vuelta=vuelta, round_number=round_number
+    ).all():
+        players.add(e.player1_id)
+        if e.player2_id is not None:
+            players.add(e.player2_id)
+    members = _members_of(league_id)
+    return sorted(members - players), sorted(players - members)
+
+
+def duelo_problems(jornada_id):
+    """
+    Para cada liga con duelos en la jornada devuelve {league_id: (missing, ghosts)}
+    solo si hay algún problema: miembros sin duelo y jugadores de duelos que no
+    son miembros.
+    """
+    from app.models import Duelo
+    players_by_league = {}
+    for d in Duelo.query.filter_by(jornada_id=jornada_id).all():
+        players_by_league.setdefault(d.division_league_id, set()).update((d.player1_id, d.player2_id))
+    problems = {}
+    for lid, players in players_by_league.items():
+        members = _members_of(lid)
+        missing, ghosts = sorted(members - players), sorted(players - members)
+        if missing or ghosts:
+            problems[lid] = (missing, ghosts)
+    return problems
+
+
+def assert_duelos_consistent(jornada_id, jornada_number=None):
+    """
+    Antes de cerrar una jornada: si algún miembro de una división no tiene
+    duelo, lanza DivisionConsistencyError (cerrarla le dejaría sin resultado ni
+    puntos de división). Los jugadores de duelos que ya no son miembros solo se
+    registran como aviso.
+    """
+    label = jornada_number if jornada_number is not None else f'id {jornada_id}'
+    errors = []
+    for lid, (missing, ghosts) in duelo_problems(jornada_id).items():
+        if ghosts:
+            logger.warning('Jornada %s liga %d: duelos con no miembros %s', label, lid, ghosts)
+        if missing:
+            errors.append(f'liga {lid}: miembros sin duelo {missing} (duelos con no miembros {ghosts})')
+    if errors:
+        msg = f'Jornada {label}: ' + '; '.join(errors)
+        logger.error('[consistencia] %s', msg)
+        raise DivisionConsistencyError(msg)
+
+
 def get_division_standings(league_id):
     """
     Compute division standings for a league dynamically from Duelo records.
