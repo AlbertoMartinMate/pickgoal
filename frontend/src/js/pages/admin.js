@@ -86,7 +86,7 @@ export async function renderAdmin(el) {
 
         <section class="section admin-section">
           <h2 class="admin-section__title">Cerrar temporada</h2>
-          <p class="admin-section__desc">Marca la temporada actual como finalizada. Esta acción es irreversible.</p>
+          <p class="admin-section__desc">Cierra antes la última fase. Marca la temporada como finalizada y reparte los trofeos y logros de temporada. Esta acción es irreversible.</p>
           <button class="btn btn--danger" id="btnCloseSeason">Cerrar temporada</button>
           <span id="closeSeasonResult" style="margin-left:12px;font-size:13px;"></span>
         </section>
@@ -217,7 +217,7 @@ function attachEvents(el) {
     btn.disabled = true;
     msg.textContent = 'Cerrando…';
     try {
-      const { message } = await api.post('/v2/admin/season/1/close');
+      const { message } = await api.post('/v2/admin/close_season');
       msg.textContent = `✓ ${message || 'Temporada cerrada'}`;
       showToast('Temporada cerrada');
     } catch (err) {

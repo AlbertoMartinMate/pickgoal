@@ -228,10 +228,62 @@ def process_rotation(season_id, close_season=False):
     db.session.commit()
     logger.info('Rotación completada para temporada %d (close=%s)', season_id, close_season)
 
+    if close_season:
+        from app.achievements import check_all_achievements
+        try:
+            check_all_achievements()
+        except Exception:
+            db.session.rollback()
+            logger.exception('[rotation] fallo calculando logros al cerrar la temporada %d', season_id)
+
 
 def process_season_end(season_id):
     """Alias for final rotation that closes the season."""
     process_rotation(season_id, close_season=True)
+
+
+def close_season(season_id):
+    """
+    Cierre de temporada: la marca como 'finished' y calcula los logros, que
+    reparten los trofeos y los puntos de temporada (clasificación de la última
+    fase cerrada).
+
+    Exige que todas sus jornadas estén cerradas y que la última fase ya se haya
+    cerrado (fase_results cubre la última jornada); si no, los trofeos saldrían
+    de una clasificación antigua. Lanza ValueError si no se cumple.
+    """
+    from app import db
+    from app.models import Season, Jornada, FaseResult
+    from app.achievements import check_all_achievements
+
+    season = db.session.get(Season, season_id)
+    if not season:
+        raise ValueError(f'Temporada {season_id} no encontrada')
+    if season.status == 'finished':
+        raise ValueError(f'La temporada {season.name} ya está cerrada')
+
+    open_numbers = [j.number for j in Jornada.query.filter(
+        Jornada.season_id == season_id, Jornada.status != 'finished').order_by(Jornada.number)]
+    if open_numbers:
+        raise ValueError(f'Quedan jornadas sin cerrar: {", ".join(map(str, open_numbers))}')
+
+    last = (Jornada.query.filter_by(season_id=season_id, status='finished')
+            .order_by(Jornada.number.desc()).first())
+    if not last:
+        raise ValueError('La temporada no tiene jornadas cerradas')
+    covered = FaseResult.query.filter(FaseResult.season_id == season_id,
+                                      FaseResult.last_jornada_number >= last.number).first()
+    if not covered:
+        raise ValueError(f'Cierra antes la última fase: la jornada {last.number} no está en ningún cierre de fase')
+
+    season.status = 'finished'
+    db.session.commit()
+    logger.info('Temporada %s cerrada', season.name)
+
+    new = check_all_achievements()
+    return {'season_id': season_id, 'season': season.name, 'fase': covered.fase,
+            'users_with_new_achievements': len(new),
+            'new_achievements': sum(len(v) for v in new.values())}
 
 
 # ---------------------------------------------------------------------------

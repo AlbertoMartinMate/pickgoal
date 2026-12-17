@@ -633,6 +633,13 @@ def _recalculate_all_points(jornada):
         except Exception:
             logger.exception('[history] fallo registrando jornada %d', jornada.id)
             db.session.rollback()
+        else:
+            from app.achievements import check_all_achievements
+            try:
+                check_all_achievements()
+            except Exception:
+                logger.exception('[achievements] fallo tras la jornada %d', jornada.id)
+                db.session.rollback()
 
 
 def _close_single_jornada(jornada):

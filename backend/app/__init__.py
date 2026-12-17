@@ -66,6 +66,7 @@ def create_app():
     from app.routes.clasificacion import clasificacion_bp
     from app.routes.admin_v2 import admin_v2_bp
     from app.routes.messages import messages_bp
+    from app.routes.stats import stats_bp, achievements_bp
 
     app.register_blueprint(auth_bp, url_prefix='/api/auth')
     app.register_blueprint(matches_bp, url_prefix='/api/matches')
@@ -79,6 +80,8 @@ def create_app():
     app.register_blueprint(clasificacion_bp, url_prefix='/api/v2/clasificacion')
     app.register_blueprint(admin_v2_bp, url_prefix='/api/v2/admin')
     app.register_blueprint(messages_bp, url_prefix='/api/messages')
+    app.register_blueprint(stats_bp, url_prefix='/api/v2/stats')
+    app.register_blueprint(achievements_bp, url_prefix='/api/v2/achievements')
 
     # Lightweight ping target (cron-job.org) so Render doesn't put the service to sleep
     @app.get('/health')

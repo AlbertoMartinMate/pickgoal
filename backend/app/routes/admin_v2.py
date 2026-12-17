@@ -978,6 +978,14 @@ def close_fase():
         logger.exception('[close_fase] fallo')
         return jsonify({'error': str(e)}), 500
 
+    # Trofeos de fase (fase_results recién escrito). Un fallo no deshace el cierre.
+    from app.achievements import check_all_achievements
+    try:
+        check_all_achievements()
+    except Exception:
+        db.session.rollback()
+        logger.exception('[close_fase] fallo calculando logros')
+
     # The close deleted every Duelo/DueloCalendar of both leagues, including
     # those of already-published jornadas: reassign them with the new members.
     from app.routes.duelos import assign_duelos
@@ -995,6 +1003,40 @@ def close_fase():
 
     logger.info('[close_fase] completado. Resumen: %s', summary)
     return jsonify({'message': 'Cierre de fase ejecutado correctamente', 'summary': summary}), 200
+
+
+# ─── POST /api/v2/admin/close_season ────────────────────────────────────────
+
+@admin_v2_bp.route('/close_season', methods=['POST'])
+@jwt_required()
+def close_season_endpoint():
+    """
+    Cierre de temporada (tras cerrar su última fase): status 'finished' y
+    cálculo de logros (trofeos y puntos de temporada). Body opcional:
+    {"season_id": N}; por defecto, la última temporada no cerrada.
+    """
+    user, err, code = _require_admin()
+    if err:
+        return err, code
+
+    from app.divisions import close_season
+    data = request.get_json(silent=True) or {}
+    season_id = data.get('season_id')
+    if not season_id:
+        season = Season.query.filter(Season.status != 'finished').order_by(Season.id.desc()).first()
+        if not season:
+            return jsonify({'error': 'No hay temporadas abiertas'}), 400
+        season_id = season.id
+    try:
+        summary = close_season(season_id)
+    except ValueError as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 409
+    except Exception as e:
+        db.session.rollback()
+        logger.exception('[close_season] fallo')
+        return jsonify({'error': str(e)}), 500
+    return jsonify({'message': f'Temporada {summary["season"]} cerrada', 'summary': summary}), 200
 
 
 # ─── POST /api/v2/admin/fix-orphan-duelos ────────────────────────────────────
