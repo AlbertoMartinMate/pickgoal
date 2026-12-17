@@ -290,3 +290,71 @@ def test_endpoints(app, history):
 
     bot_headers = {'Authorization': f'Bearer {create_access_token(identity=str(history["bot"].id))}'}
     assert client.get('/api/v2/achievements/me', headers=bot_headers).status_code == 404
+
+
+def test_duel_balance_uses_fase_results_for_closed_fases_but_streak_does_not(history):
+    """Fase 1 cerrada con 12-0-3 oficial aunque solo consten 2 jornadas; fase 2 por jornada."""
+    from app.achievements import HistoryData, compute_user
+    ana = history['ana']
+    add_stats(history, ana, 1, duel='W', fase=1)
+    add_stats(history, ana, 2, duel=None, fase=1)
+    add_stats(history, ana, 3, duel='W', fase=2)
+    add_stats(history, ana, 4, duel='L', fase=2)
+    add_fase_result(history, ana, 1, 2, 300.0)
+    from app.models import FaseResult
+    fr = FaseResult.query.filter_by(user_id=ana.id).one()
+    fr.g, fr.e, fr.p = 12, 0, 3
+    db.session.commit()
+    _, prog = compute_user(ana.id, HistoryData())
+    assert prog['duels'] == {'W': 13, 'D': 0, 'L': 4}
+    assert prog['duel_streak_best'] == 1  # la J2 sin resultado rompe
+
+
+def test_fase_progress_is_current_fase_not_best_closed(app, history):
+    from flask_jwt_extended import create_access_token
+    from app.achievements import check_achievements
+    ana = history['ana']
+    for n in range(1, 11):
+        add_stats(history, ana, n, points=44.0, fase=1)   # fase 1: 440
+    for n in (11, 12):
+        add_stats(history, ana, n, points=40.0, fase=2)   # fase 2 en curso: 80
+    add_fase_result(history, ana, 1, 10, 440.0)
+    db.session.commit()
+    check_achievements(ana.id)
+    r = app.test_client().get('/api/v2/achievements/me',
+                              headers={'Authorization': f'Bearer {create_access_token(identity=str(ana.id))}'})
+    records = next(i for i in r.get_json()['items'] if i['item'] == 'records')
+    f450 = next(a for a in records['achievements'] if a['slug'] == 'fase_450')
+    assert f450['progress'] == {'current': 80.0, 'target': 450}
+
+
+def test_pleno_10_is_a_regular_achievement_not_a_pleno_pickgoal():
+    from app.achievements import CATALOG, CATALOG_BY_SLUG
+    assert CATALOG_BY_SLUG['pleno_10']['is_pleno'] is False
+    jornada = [a for a in CATALOG if a['item'] == 'jornada' and not a['is_pleno']]
+    assert len(jornada) == 7
+    assert [a['slug'] for a in CATALOG if a['is_pleno']] == [
+        'pleno_trofeos', 'pleno_duelos', 'pleno_jornada', 'pleno_records']
+
+
+def test_endpoints_for_real_user_without_history_or_division(app, history):
+    from flask_jwt_extended import create_access_token
+    carla = history['carla']  # sin filas, sin división, sin logros
+    add_stats(history, history['ana'], 1, points=40.0)  # que haya algún récord ajeno
+    db.session.commit()
+    client = app.test_client()
+    headers = {'Authorization': f'Bearer {create_access_token(identity=str(carla.id))}'}
+
+    r = client.get('/api/v2/stats/me', headers=headers)
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body['jornadas_played'] == 0 and body['best_jornada'] is None
+    assert body['duels'] == {'W': 0, 'D': 0, 'L': 0} and body['fases'] == [] and body['jornadas'] == []
+
+    r = client.get('/api/v2/achievements/me', headers=headers)
+    assert r.status_code == 200
+    body = r.get_json()
+    assert body['rank_points'] == 0 and body['trophy_count'] == 0
+    assert body['status']['name'] == 'Rookie'
+    assert body['context']['record']['username'] == 'ana'
+    assert all(not a['earned'] for i in body['items'] for a in i['achievements'])

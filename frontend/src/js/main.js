@@ -75,13 +75,17 @@ function closeAllDropdowns() {
 }
 
 async function checkProfileBadge() {
+  // Aviso en el botón del usuario (total) y puntos en el desplegable:
+  // "Mi Perfil" lista las menciones del tablón y "Mensajes" los privados.
   const badge = document.getElementById('perfilBadge');
   const navDot = document.getElementById('navMensajesDot');
+  const perfilDot = document.getElementById('navPerfilDot');
 
   const user = auth.getUser();
   if (!user) {
     badge?.classList.add('hidden');
     navDot?.classList.add('hidden');
+    perfilDot?.classList.add('hidden');
     return;
   }
 
@@ -94,12 +98,16 @@ async function checkProfileBadge() {
     const mentionCount = mentionsRes.count || 0;
     const pmCount = pmRes.count || 0;
     console.log('[perfilBadge] mentions:', mentionCount, 'pm:', pmCount);
-    badge?.classList.toggle('hidden', mentionCount + pmCount === 0);
+    const total = mentionCount + pmCount;
+    if (badge) badge.textContent = total > 99 ? '99+' : String(total);
+    badge?.classList.toggle('hidden', total === 0);
     navDot?.classList.toggle('hidden', pmCount === 0);
+    perfilDot?.classList.toggle('hidden', mentionCount === 0);
   } catch (e) {
     console.warn('[perfilBadge] error:', e);
     badge?.classList.add('hidden');
     navDot?.classList.add('hidden');
+    perfilDot?.classList.add('hidden');
   }
 }
 

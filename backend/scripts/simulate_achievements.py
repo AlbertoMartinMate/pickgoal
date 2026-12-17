@@ -31,7 +31,7 @@ def main(apply=False):
             results.append((rank_points(earned), data.real_users[uid].username, earned, prog))
         results.sort(key=lambda r: (-r[0], r[1].lower()))
 
-        print(f'{"Usuario":<24}{"Pts":>5}{"J":>4}  {"Racha":>6}  {"7+/8+/10":>9}  {"1º/2º/3º":>9}  {"MejorFase":>9}  Logros')
+        print(f'{"Usuario":<24}{"Pts":>5}{"J":>4}  {"Racha":>6}  {"7+/8+/10":>9}  {"1º/2º/3º":>9}  {"FaseAct":>9}  Logros')
         for pts, name, earned, prog in results:
             n_j = len(data.rows_by_user[[k for k, u in data.real_users.items() if u.username == name][0]])
             rc = prog['jornada_rank_counts']
@@ -42,7 +42,7 @@ def main(apply=False):
             ) or '—'
             print(f'{name[:23]:<24}{pts:>5}{n_j:>4}  {prog["duel_streak_best"]:>6}  '
                   f'{prog["jornadas_7plus"]:>3}/{prog["jornadas_8plus"]}/{prog["jornadas_10"]:<3}  '
-                  f'{rc[1]:>3}/{rc[2]}/{rc[3]:<3}  {prog["best_fase_points"]:>9.2f}  {logros}')
+                  f'{rc[1]:>3}/{rc[2]}/{rc[3]:<3}  {prog["current_fase_points"]:>9.2f}  {logros}')
 
         print()
         print('Reparto por logro:')

@@ -76,12 +76,14 @@ _PLENO = [
     for item, label in ITEMS
 ]
 
+# Ojo: 'pleno_10' (10/10 aciertos) es un logro normal; los Pleno PickGoal son los de _PLENO.
+_PLENO_SLUGS = {p[0] for p in _PLENO}
 CATALOG = []
 for _i, (_slug, _item, _tier, _name, _desc, _thr, _rep) in enumerate(_CATALOG + _PLENO):
     CATALOG.append({
         'slug': _slug, 'item': _item, 'tier': _tier, 'name': _name, 'description': _desc,
         'threshold': _thr, 'is_repeatable': _rep, 'points': TIER_POINTS[_tier],
-        'is_pleno': _slug.startswith('pleno_'), 'sort_order': _i,
+        'is_pleno': _slug in _PLENO_SLUGS, 'sort_order': _i,
     })
 CATALOG_BY_SLUG = {a['slug']: a for a in CATALOG}
 
@@ -269,9 +271,18 @@ def compute_user(user_id, data):
                     _earn(earned, slug, data.jornada_date(r.jornada_id), {'jornada_id': r.jornada_id})
         elif r.duel_result != 'B':
             streak = 0
+    # Balance: en una fase cerrada mandan los G/E/P oficiales de fase_results
+    # (en la fase 1 faltan resultados por jornada); el resto, por jornada. La
+    # racha sigue usando solo resultados verificados jornada a jornada.
+    official_fases = {(fr.season_id, fr.fase): fr for fr in data.fase_results
+                      if fr.user_id == user_id and not fr.is_bot}
     duels = {'W': 0, 'D': 0, 'L': 0}
+    for fr in official_fases.values():
+        duels['W'] += fr.g
+        duels['D'] += fr.e
+        duels['L'] += fr.p
     for r in rows:
-        if r.duel_result in duels:
+        if (r.season_id, r.fase) not in official_fases and r.duel_result in duels:
             duels[r.duel_result] += 1
 
     # --- Ítem 3: rendimiento por jornada -----------------------------------
@@ -306,8 +317,7 @@ def compute_user(user_id, data):
 
     # Puntos de fase y de temporada: solo al cierre (fase_results / temporada
     # 'finished'). El acumulado de la fase en curso es solo progreso.
-    fase_totals, season_awards, current_general = _points_by_fase_and_season(user_id, rows, data)
-    best_fase = max((v['points'] for v in fase_totals.values()), default=0.0)
+    fase_totals, season_awards, current_fase, current_general = _points_by_fase_and_season(user_id, rows, data)
     for target, slug in FASE_POINT_TIERS:
         closed = sorted((v for v in fase_totals.values() if v['closed'] and v['points'] > target),
                         key=lambda v: (v['season_id'], v['fase']))
@@ -318,8 +328,6 @@ def compute_user(user_id, data):
         done = sorted((a for a in season_awards if a['points'] > target), key=lambda a: a['season_id'])
         if done:
             _earn(earned, slug, done[0]['closed_at'], {'season_id': done[0]['season_id']})
-    best_season = max([a['points'] for a in season_awards] + [current_general])
-
     # --- Pleno PickGoal por ítem ------------------------------------------
     for item, _ in ITEMS:
         members = [a['slug'] for a in CATALOG if a['item'] == item and not a['is_pleno']]
@@ -335,8 +343,8 @@ def compute_user(user_id, data):
         'jornadas_8plus': len(hit_dates[8]),
         'jornadas_10': len(hit_dates[10]),
         'jornada_rank_counts': {pos: len(d) for pos, d in rank_dates.items()},
-        'best_fase_points': round(best_fase, 2),
-        'best_season_points': round(best_season, 2),
+        'current_fase_points': round(current_fase, 2),
+        'current_season_points': round(current_general, 2),
         'fase_totals': fase_totals,
     }
     return earned, progress
@@ -372,19 +380,21 @@ def _season_final_positions(user_id, data):
 
 def _points_by_fase_and_season(user_id, rows, data):
     """
-    Devuelve (fases, season_awards, current_general).
+    Devuelve (fases, season_awards, current_fase_points, current_general).
 
     - fases: {'season-fase': {..., points, closed, closed_at}}. En una fase
-      cerrada manda fase_results.fase_points (cifra oficial del cierre); en la
-      fase en curso, la suma de user_jornada_stats (solo progreso).
+      cerrada manda fase_results (puntos, división, puesto y G/E/P oficiales
+      del cierre); en la fase en curso, la suma de user_jornada_stats.
     - season_awards: una entrada por temporada 'finished' en la que el usuario
       está en la clasificación de la última fase: sus puntos generales finales
       (fase_points de la última fase ya incluye el carry-over del 50%).
+    - current_fase_points: acumulado de la fase en curso (barra de progreso).
     - current_general: puntos generales actuales de la temporada en curso
       (offset de su división + fase en curso), para la barra de progreso.
     """
-    official = {(fr.season_id, fr.fase): fr.fase_points
-                for fr in data.fase_results if fr.user_id == user_id and not fr.is_bot}
+    mine = {(fr.season_id, fr.fase): fr for fr in data.fase_results
+            if fr.user_id == user_id and not fr.is_bot}
+    official = {k: fr.fase_points for k, fr in mine.items()}
 
     def _closed_at(season_id, fase):
         j = data.jornada_by_number(season_id, data.closed_fases[(season_id, fase)])
@@ -399,7 +409,10 @@ def _points_by_fase_and_season(user_id, rows, data):
         f['jornadas'] += 1
     for key, pts in official.items():
         f = fases.setdefault(key, {'season_id': key[0], 'fase': key[1], 'points': 0.0, 'jornadas': 0})
-        f.update(points=round(pts, 2), closed=True, closed_at=_closed_at(*key))
+        fr = mine[key]
+        f.update(points=round(pts, 2), closed=True, closed_at=_closed_at(*key),
+                 division=fr.division, position=fr.position,
+                 duels={'W': fr.g, 'D': fr.e, 'L': fr.p})
 
     season_awards = []
     for sid, season in data.seasons.items():
@@ -413,14 +426,17 @@ def _points_by_fase_and_season(user_id, rows, data):
             season_awards.append({'season_id': sid, 'points': round(official[(sid, last)], 2),
                                   'closed_at': _closed_at(sid, last)})
 
-    current_general = 0.0
+    # Fase en curso (la última abierta de una temporada no cerrada)
+    current_fase_points = current_general = 0.0
     open_fases = [f for f in fases.values() if not f['closed']
                   and data.seasons.get(f['season_id']) and data.seasons[f['season_id']].status != 'finished']
     if open_fases:
         f = max(open_fases, key=lambda f: (f['season_id'], f['fase']))
+        current_fase_points = f['points']
         current_general = round(data.current_offset.get(user_id, 0.0) + f['points'], 2)
 
-    return {f'{k[0]}-{k[1]}': v for k, v in sorted(fases.items())}, season_awards, current_general
+    return ({f'{k[0]}-{k[1]}': v for k, v in sorted(fases.items())}, season_awards,
+            current_fase_points, current_general)
 
 
 def rank_points(earned):

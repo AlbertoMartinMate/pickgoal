@@ -19,6 +19,7 @@ import { renderJornada } from './pages/jornada.js';
 import { renderDuelo } from './pages/duelo.js';
 import { renderTablaV2 } from './pages/tabla-v2.js';
 import { renderMensajes } from './pages/mensajes.js';
+import { renderStats } from './pages/stats.js';
 
 const _redirect = (to) => () => { window.location.hash = to; };
 
@@ -44,6 +45,7 @@ const routes = {
   '/tabla-v2': renderTablaV2,
   '/mensajes': renderMensajes,
   '/mensajes/:userId': renderMensajes,
+  '/stats': renderStats,
 };
 
 function matchRoute(path) {
@@ -91,7 +93,7 @@ export const router = {
     const { handler, params } = matched;
 
     // Rutas protegidas
-    const protectedRoutes = ['/perfil', '/admin', '/jornada', '/duelo', '/tabla-v2', '/mensajes'];
+    const protectedRoutes = ['/perfil', '/admin', '/jornada', '/duelo', '/tabla-v2', '/mensajes', '/stats'];
     if (protectedRoutes.includes(path) && !auth.isLoggedIn()) {
       this.navigate('/login');
       return;
@@ -101,8 +103,13 @@ export const router = {
       return;
     }
 
-    const el = container();
+    // Cada navegación pinta en su propio contenedor: si una página anterior
+    // termina de cargar tarde, escribe en un nodo que ya no está en pantalla
+    // en vez de tapar la página actual.
+    const el = document.createElement('div');
+    el.className = 'route-view';
     el.innerHTML = '<div class="loading"><div class="loading__spinner"></div></div>';
+    container().replaceChildren(el);
     handler(el, { params, query });
   },
 };
