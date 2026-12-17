@@ -12,8 +12,8 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="build" content="2026-08-07" />
-  <script type="module" crossorigin src="/assets/index-C-OZ2RCh.js"></script>
-  <link rel="stylesheet" crossorigin href="/assets/index-DNaYrQiv.css">
+  <script type="module" crossorigin src="/assets/index-CimzeXJ6.js"></script>
+  <link rel="stylesheet" crossorigin href="/assets/index-CMW6zTKI.css">
 </head>
 <body>
   <div id="app">
@@ -31,10 +31,11 @@
       <div class="navbar__right">
         <button class="navbar__dropdown-btn" id="userBtn" style="visibility: hidden">
           <span id="navUsername"></span>
+          <span class="navbar__btn-badge hidden" id="perfilBadge" aria-label="Avisos sin leer"></span>
           <svg class="navbar__chevron" viewBox="0 0 24 24" fill="currentColor" width="16" height="16" aria-hidden="true"><path d="M7 10l5 5 5-5z"/></svg>
         </button>
         <div class="navbar__dropdown navbar__dropdown--right hidden" id="userDropdown">
-          <a href="#/perfil" class="navbar__dropdown-item" id="navProfileLink">Mi Perfil</a>
+          <a href="#/perfil" class="navbar__dropdown-item" id="navProfileLink">Mi Perfil<span class="navbar__badge-dot hidden" id="navPerfilDot"></span></a>
           <a href="#/mensajes" class="navbar__dropdown-item" id="navMensajesLink">
             💬 Mensajes<span class="navbar__badge-dot hidden" id="navMensajesDot"></span>
           </a>
@@ -83,12 +84,9 @@
         </div>
         <span>Tabla</span>
       </a>
-      <a href="#/perfil" class="bottom-nav__item" data-route="/perfil">
-        <div class="bottom-nav__icon-wrap">
-          <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/></svg>
-          <span class="bottom-nav__badge hidden" id="perfilBadge"></span>
-        </div>
-        <span>Perfil</span>
+      <a href="#/stats" class="bottom-nav__item" data-route="/stats">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M16 11V3H8v6H2v12h20V11h-6zm-6-6h4v14h-4V5zm-6 6h4v8H4v-8zm16 8h-4v-6h4v6z"/></svg>
+        <span>Stats</span>
       </a>
     </nav>
   </div>
