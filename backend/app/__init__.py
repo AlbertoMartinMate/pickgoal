@@ -26,6 +26,9 @@ def create_app():
 
     app.config['SQLALCHEMY_DATABASE_URI'] = os.environ.get('DATABASE_URL', 'sqlite:///pickgoal.db')
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+    # El pooler de Supabase cierra conexiones inactivas: comprobar cada una antes
+    # de usarla y renovarlas antes de 5 min evita errores en los jobs del scheduler.
+    app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {'pool_pre_ping': True, 'pool_recycle': 280}
     app.config['JWT_SECRET_KEY'] = os.environ.get('SECRET_KEY', 'dev-secret-key')
     app.config['JWT_ACCESS_TOKEN_EXPIRES'] = timedelta(days=30)
     app.config['MAIL_SERVER'] = os.environ.get('MAIL_SERVER', 'smtp.gmail.com')
