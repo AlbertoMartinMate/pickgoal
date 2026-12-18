@@ -3,6 +3,9 @@
   "target": {
     "namespace": "android_app",
     "package_name": "es.pickgoal.twa",
-    "sha256_cert_fingerprints": ["74:7D:50:31:49:A0:00:F0:47:CA:5C:08:B1:6A:61:57:63:24:4B:0A:9D:C9:95:F8:F9:85:D1:C2:23:17:E3:DF"]
+    "sha256_cert_fingerprints": [
+      "74:7D:50:31:49:A0:00:F0:47:CA:5C:08:B1:6A:61:57:63:24:4B:0A:9D:C9:95:F8:F9:85:D1:C2:23:17:E3:DF",
+      "42:BF:A1:5A:9A:8C:40:CE:4A:3D:D9:6A:F6:F7:26:54:11:70:81:61:34:DC:74:6E:B9:05:B5:2C:8F:04:94:88"
+    ]
   }
 }]
