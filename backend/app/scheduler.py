@@ -416,6 +416,7 @@ def publicar_jornadas_draft(app):
 def _push_jornada_nueva(jornada):
     """Push lunes 08:00: nueva jornada disponible (llamado dentro de app_context)."""
     try:
+        from app import db
         from app.models import PushSubscription
         from app.routes.notifications import send_push_notification
 
@@ -744,6 +745,7 @@ def close_completed_jornadas(match_id):
 def _push_jornada_cerrada(jornada):
     """Push domingo 21:00: jornada cerrada, revisa clasificación (llamado dentro de app_context)."""
     try:
+        from app import db
         from app.models import PushSubscription
         from app.routes.notifications import send_push_notification
 
@@ -761,8 +763,15 @@ def _push_jornada_cerrada(jornada):
         logger.warning('[push] jornada_cerrada: error — %s', e)
 
 
-def cerrar_jornada(app):
+def cerrar_jornada(app, solo_completas=False):
+    """Cierra las jornadas abiertas cuya fecha de fin ya pasó. Devuelve los
+    números de las jornadas que ha cerrado esta llamada.
+
+    solo_completas=True (recuperación al arrancar): además exige que todos los
+    partidos no cancelados tengan resultado; las que no, se dejan abiertas.
+    El cron del domingo llama sin él y cierra igualmente (regla de siempre)."""
     logger.info('JOB cerrar_jornada — inicio')
+    cerradas = []
     with app.app_context():
         from app import db
         from app.models import Jornada
@@ -783,12 +792,19 @@ def cerrar_jornada(app):
             )
             if not pendientes:
                 logger.info('cerrar_jornada: no hay jornadas pendientes de cierre')
-                return
+                return cerradas
 
             for jornada in pendientes:
+                if solo_completas and not _jornada_is_complete(jornada):
+                    logger.warning(
+                        'cerrar_jornada: jornada %d vencida pero con partidos sin terminar — no se cierra',
+                        jornada.number,
+                    )
+                    continue
                 try:
                     closed = _close_single_jornada(jornada)
                     if closed:
+                        cerradas.append(jornada.number)
                         _push_jornada_cerrada(jornada)
                 except Exception as e:
                     logger.error('Error cerrando jornada %d: %s', jornada.id, e)
@@ -796,6 +812,7 @@ def cerrar_jornada(app):
         except Exception as e:
             logger.error('Error en cerrar_jornada: %s', e)
             db.session.rollback()
+    return cerradas
 
 
 def check_inactive_users(app):
@@ -939,9 +956,80 @@ def assign_auto_predictions_job(app):
             db.session.rollback()
 
 
+# Segundos tras el arranque antes de la recuperación: deja que gunicorn
+# termine de arrancar y responda primero a la petición que despertó al servicio.
+STARTUP_CATCHUP_DELAY_SECONDS = 20
+
+
+def startup_catchup(app):
+    """
+    Recupera al arrancar lo que el servicio se saltó mientras estaba dormido
+    (Render free) o reiniciándose. Los CronTrigger y los DateTrigger viven en
+    memoria: si a su hora no había proceso, se pierden; y los IntervalTrigger
+    no corren hasta que pasa su intervalo tras el arranque (2 h, 12 h...).
+
+    Todos los pasos son idempotentes, así que repetirlo en cada arranque o
+    deploy no duplica nada. Orden:
+      1. Pronósticos aleatorios de partidos ya bloqueados (antes de sincronizar,
+         para que el recálculo del partido terminado ya los incluya).
+      2. Pronósticos de bots de la jornada abierta (sus DateTrigger se pierden).
+      3. Partidos atascados y en vivo: resultados y recálculo de puntos (puede
+         cerrar jornadas completas vía close_completed_jornadas).
+      4. Cierre de las jornadas cuya fecha de fin ya pasó y cuyos partidos no
+         cancelados han terminado todos. A diferencia del cron del domingo, NO
+         cierra una jornada con partidos aplazados o sin resultado (p.ej. si la
+         sincronización del paso 3 falló): esa la sigue cerrando el cron.
+         Pendiente (no implementado): unificar la regla con el cron, pasando a
+         cancelado un partido sin terminar 48 h después del fin de la jornada.
+      5. Si este arranque ha cerrado alguna, la revisión de inactivos que va
+         detrás del cierre (solo entonces, para no repetir avisos push).
+
+    No recupera publicar_jornadas_draft ni activar_jornada: no son idempotentes
+    (crean o activan jornadas sin mirar si ya tocaba).
+    """
+    logger.info('JOB startup_catchup — inicio')
+    pasos = [
+        ('assign_auto_predictions', assign_auto_predictions_job),
+        ('ensure_bot_predictions_v2', _ensure_bot_predictions_v2),
+        ('sync_stuck_matches', sync_stuck_matches),
+        ('sync_live_matches', sync_live_matches),
+    ]
+    for nombre, fn in pasos:
+        try:
+            fn(app)
+        except Exception:
+            logger.exception('startup_catchup: falló %s', nombre)
+
+    try:
+        cerradas = cerrar_jornada(app, solo_completas=True) or []
+    except Exception:
+        logger.exception('startup_catchup: falló cerrar_jornada')
+        cerradas = []
+
+    if cerradas:
+        logger.info('startup_catchup: jornadas cerradas con retraso: %s', cerradas)
+        try:
+            check_inactive_users(app)
+        except Exception:
+            logger.exception('startup_catchup: falló check_inactive_users')
+    logger.info('JOB startup_catchup — fin')
+    return cerradas
+
+
 def init_scheduler(app):
     if scheduler.running:
         return
+
+    scheduler.add_job(
+        func=startup_catchup,
+        args=[app],
+        trigger=DateTrigger(
+            run_date=datetime.now(timezone.utc) + timedelta(seconds=STARTUP_CATCHUP_DELAY_SECONDS)
+        ),
+        id='startup_catchup',
+        replace_existing=True,
+        misfire_grace_time=None,
+    )
 
     scheduler.add_job(
         func=assign_auto_predictions_job,

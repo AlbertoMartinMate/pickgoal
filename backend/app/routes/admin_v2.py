@@ -25,13 +25,15 @@ def _run_bots_generate(app):
     """Background worker: genera predicciones de bots para todas las jornadas."""
     global _bots_running
     from app.bots import generate_bot_predictions_v2
-    from app.scheduler import _recalculate_all_points
 
     logger.info('[bots/generate] job iniciado')
     try:
         with app.app_context():
+            # Solo jornadas abiertas: en una terminada los bots no jugaron, y
+            # crearles pronósticos a posteriori (como pasó entre el 17/11 y el
+            # 01/12/2026) solo ensucia el historial.
             jornadas = Jornada.query.filter(
-                Jornada.status.in_(['upcoming', 'active', 'finished'])
+                Jornada.status.in_(['upcoming', 'active'])
             ).all()
             total_added = 0
             for jornada in jornadas:
@@ -49,12 +51,6 @@ def _run_bots_generate(app):
                 if added:
                     logger.info('[bots/generate] jornada %d: %d predicciones nuevas', jornada.number, added)
                     total_added += added
-                if added and jornada.status == 'finished':
-                    try:
-                        _recalculate_all_points(jornada)
-                    except Exception:
-                        logger.exception('[bots/generate] jornada %d: fallo en recalculate', jornada.id)
-                        db.session.rollback()
             logger.info('[bots/generate] job completado: %d predicciones nuevas en total', total_added)
     except Exception:
         logger.exception('[bots/generate] fallo inesperado en job')
@@ -296,8 +292,8 @@ def close_jornada(jornada_id):
 
 # ─── POST /api/v2/admin/bots/generate ───────────────────────────────────────
 # Alternativa manual al scheduler (poco fiable en el plan gratuito de Render):
-# genera las predicciones de bots que falten en toda jornada no-draft y, si
-# ya estaba finalizada, recalcula puntos/posiciones para que cuenten.
+# genera las predicciones de bots que falten en las jornadas abiertas
+# (upcoming/active). Las jornadas terminadas no se tocan.
 
 @admin_v2_bp.route('/bots/generate', methods=['POST'])
 @jwt_required()

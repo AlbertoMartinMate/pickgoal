@@ -127,7 +127,13 @@ def _pick_result_by_odds(jornada_match, rng):
 def generate_bot_predictions_v2(jornada_id):
     """Generate V2 predictions for all bots for the given jornada."""
     from app import db
-    from app.models import User, JornadaMatch, PredictionV2, DivisionMember
+    from app.models import User, Jornada, JornadaMatch, PredictionV2, DivisionMember
+
+    jornada = db.session.get(Jornada, jornada_id)
+    if jornada is None or jornada.status == 'finished':
+        logger.warning('generate_bot_predictions_v2: jornada %d terminada o inexistente, no se generan',
+                       jornada_id)
+        return
 
     jornada_matches = JornadaMatch.query.filter_by(jornada_id=jornada_id).all()
     if not jornada_matches:
