@@ -358,6 +358,198 @@ def _half_general(pts):
     return math.floor(round((pts or 0) * 100) / 2) / 100
 
 
+class MultipleGroupsError(ValueError):
+    """Una división tiene varias ligas y el cierre de fase aún no lo admite."""
+
+
+def leagues_by_division():
+    """{división: [league_id, ...]} (ids ordenados) según DivisionMember."""
+    from app import db
+    from app.models import DivisionMember
+    out = {}
+    for lid, division in (
+        db.session.query(DivisionMember.league_id, db.func.min(DivisionMember.division))
+        .group_by(DivisionMember.league_id).all()
+    ):
+        out.setdefault(division, []).append(lid)
+    return {d: sorted(lids) for d, lids in sorted(out.items())}
+
+
+def assert_single_league_per_division():
+    """
+    El cierre de fase actual (process_fase_close) solo sabe de una liga por
+    división. Mientras no exista el cierre genérico para N grupos, se para con
+    un error claro en lugar de fallar a mitad o ignorar un grupo.
+    """
+    multi = {d: lids for d, lids in leagues_by_division().items() if len(lids) > 1}
+    if multi:
+        detalle = '; '.join(f'División {d}: {len(lids)} grupos (ligas {", ".join(map(str, lids))})'
+                            for d, lids in multi.items())
+        raise MultipleGroupsError(
+            'El cierre de fase todavía no admite varios grupos en una división '
+            f'({detalle}). No se ha cambiado nada: hace falta el cierre de fase genérico.'
+        )
+
+
+def create_division_group(name, division, first_jornada_number, created_by,
+                          size=LEAGUE_SIZE, description=None):
+    """
+    Crea un grupo nuevo (liga) en una división, lleno de bots, que empieza a
+    jugar en la jornada first_jornada_number. NO hace commit: el llamante
+    decide (simulación con rollback o una única transacción con commit).
+
+    - Las jornadas anteriores son neutras: no se crean duelos ni pronósticos.
+    - Exige que la jornada anterior esté cerrada y la primera en espera/activa.
+    - Calendario completo de la vuelta (_generate_calendar), duelos de la
+      primera jornada (assign_duelos) y pronósticos de bots solo para ella.
+
+    Devuelve un registro con todos los ids creados o modificados (para
+    poder deshacerlo a mano).
+    """
+    from app import db
+    from app.models import (League, Jornada, DivisionMember, DueloCalendar, Duelo,
+                            JornadaMatch, PredictionV2)
+    from app.routes.duelos import assign_duelos, _generate_calendar
+    from app.bots import generate_bot_predictions_v2
+
+    if League.query.filter_by(name=name).first():
+        raise ValueError(f'Ya existe una liga llamada {name!r}')
+    first = Jornada.query.filter_by(number=first_jornada_number).one()
+    prev = Jornada.query.filter_by(number=first_jornada_number - 1).first()
+    if prev is not None and prev.status != 'finished':
+        raise ValueError(f'La J{prev.number} no está cerrada (estado {prev.status})')
+    if first.status not in ('upcoming', 'active'):
+        raise ValueError(f'La J{first.number} está {first.status}; debe estar en espera o activa')
+
+    league = League(name=name, description=description or name, created_by=created_by,
+                    is_public=False, is_official=True)
+    db.session.add(league)
+    db.session.flush()
+
+    bots = _find_bots_for_league(league.id, size, set())
+    if len(bots) != size:
+        raise ValueError(f'Solo hay {len(bots)} bots disponibles; hacen falta {size}')
+    previous_bot_state = [
+        {'user_id': b.id, 'current_division': b.current_division,
+         'current_league_id': b.current_league_id} for b in bots
+    ]
+    members = []
+    for bot in bots:
+        dm = DivisionMember(league_id=league.id, user_id=bot.id, is_bot=True, division=division,
+                            position=None, season_div_points=0, season_total_points=0.0,
+                            points_offset=0, total_points_offset=0.0)
+        db.session.add(dm)
+        members.append(dm)
+        bot.current_division = division
+        bot.current_league_id = league.id
+    db.session.flush()
+
+    vuelta = (first.number - 1) // ROTATION_JORNADAS + 1
+    _generate_calendar(league.id, vuelta)
+    db.session.flush()
+    assign_duelos(first.id, league.id, commit=False)
+    assert_duelos_consistent(first.id, first.number)
+
+    jm_ids = [jm.id for jm in JornadaMatch.query.filter_by(jornada_id=first.id)]
+    bot_ids = [b.id for b in bots]
+    before_pred_ids = {pid for (pid,) in db.session.query(PredictionV2.id)
+                       .filter(PredictionV2.jornada_match_id.in_(jm_ids or [0]))}
+    generate_bot_predictions_v2(first.id, commit=False)
+    new_preds = [p for p in PredictionV2.query.filter(PredictionV2.jornada_match_id.in_(jm_ids or [0])).all()
+                 if p.id not in before_pred_ids]
+
+    return {
+        'league_id': league.id,
+        'league_name': name,
+        'division': division,
+        'first_jornada': {'id': first.id, 'number': first.number},
+        'vuelta': vuelta,
+        'bots': previous_bot_state,
+        'division_member_ids': [m.id for m in members],
+        'calendar_ids': [c.id for c in DueloCalendar.query.filter_by(league_id=league.id).all()],
+        'duelo_ids': [d.id for d in Duelo.query.filter_by(division_league_id=league.id).all()],
+        'prediction_ids': [p.id for p in new_preds],
+        'prediction_ids_other_users': [p.id for p in new_preds if p.user_id not in bot_ids],
+    }
+
+
+def _snake_order(n_items, n_groups):
+    """Índice de grupo de cada elemento repartido en serpentina: A, B, B, A, A, B..."""
+    out = []
+    for i in range(n_items):
+        rnd, j = divmod(i, n_groups)
+        out.append(j if rnd % 2 == 0 else n_groups - 1 - j)
+    return out
+
+
+def plan_fase_close_groups(primera_rows, segunda_groups, relegation=FASE_PRIMERA_RELEGATION,
+                           promotion_per_group=FASE_SEGUNDA_PROMOTION, league_size=LEAGUE_SIZE):
+    """
+    Plan (sin tocar la BD) del cierre de fase con una Primera y N grupos de Segunda.
+
+    Regla simétrica (decidida el 19/12/2026):
+      - Bajan los `relegation` últimos de Primera, repartidos en serpentina
+        entre los grupos (con 2 grupos: 13.º→A, 14.º→B, 15.º→B, 16.º→A).
+      - De cada grupo suben los `promotion_per_group` usuarios REALES mejor
+        clasificados (los bots nunca suben; si un grupo tiene menos reales,
+        suben menos).
+      - Primera se rellena con bots hasta `league_size`; en cada grupo con
+        sobrante se eliminan sus bots peor clasificados (nunca reales).
+
+    primera_rows: clasificación de Primera (dicts con user_id, pos, is_bot),
+        ya ordenada con el desempate oficial.
+    segunda_groups: [(league_id, rows)] en orden de grupo (A, B, ...).
+    Devuelve un dict con los movimientos y el balance por liga. Lanza
+    ValueError si un grupo necesitara eliminar más bots de los que tiene.
+    """
+    n_groups = len(segunda_groups)
+    if n_groups == 0:
+        raise ValueError('No hay grupos de Segunda')
+
+    relegated_rows = primera_rows[max(0, len(primera_rows) - relegation):]
+    snake = _snake_order(len(relegated_rows), n_groups)
+    relegated = [
+        {'user_id': r['user_id'], 'pos': r['pos'], 'is_bot': r['is_bot'],
+         'to_league_id': segunda_groups[g][0]}
+        for r, g in zip(relegated_rows, snake)
+    ]
+
+    promoted, eliminated, groups = {}, {}, []
+    for idx, (lid, rows) in enumerate(segunda_groups):
+        reals = [r for r in rows if not r['is_bot']]
+        up = reals[:promotion_per_group]
+        promoted[lid] = [{'user_id': r['user_id'], 'pos': r['pos']} for r in up]
+        incoming = sum(1 for r in relegated if r['to_league_id'] == lid)
+        size_after = len(rows) - len(up) + incoming
+        surplus = max(0, size_after - league_size)
+        up_ids = {r['user_id'] for r in up}
+        bots_worst_first = [r for r in reversed(rows) if r['is_bot'] and r['user_id'] not in up_ids]
+        if surplus > len(bots_worst_first):
+            raise ValueError(
+                f'Liga {lid}: sobran {surplus} y solo tiene {len(bots_worst_first)} bots que eliminar'
+            )
+        eliminated[lid] = [{'user_id': r['user_id'], 'pos': r['pos']} for r in bots_worst_first[:surplus]]
+        groups.append({
+            'league_id': lid, 'group': chr(ord('A') + idx), 'before': len(rows),
+            'promoted': len(up), 'incoming': incoming, 'eliminated_bots': surplus,
+            'bots_added': max(0, league_size - size_after),
+            'after': max(size_after - surplus, league_size),
+        })
+
+    total_up = sum(len(v) for v in promoted.values())
+    primera_after_moves = len(primera_rows) - len(relegated) + total_up
+    primera_bots = max(0, league_size - primera_after_moves)
+    return {
+        'relegated': relegated,
+        'promoted': promoted,
+        'eliminated_bots': eliminated,
+        'primera': {'before': len(primera_rows), 'relegated': len(relegated),
+                    'promoted_in': total_up, 'bots_added': primera_bots,
+                    'after': primera_after_moves + primera_bots},
+        'groups': groups,
+    }
+
+
 def process_fase_close():
     """
     End-of-fase handler (manual, run once from admin on 23N or similar):
@@ -378,6 +570,8 @@ def process_fase_close():
     """
     from app import db
     from app.models import DivisionMember, User, Duelo, DueloCalendar
+
+    assert_single_league_per_division()
 
     # --- 1. Locate leagues ---
     primera_lid = (
