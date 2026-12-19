@@ -131,27 +131,40 @@ def jornada_standings(jornada_id):
 @clasificacion_bp.route('/all-divisions', methods=['GET'])
 @jwt_required()
 def all_divisions():
+    """
+    Clasificación de todas las ligas de división, ordenadas por división y grupo.
+    division_number es la división real (DivisionMember.division), no un índice.
+    Si una división tiene varias ligas, se etiquetan como grupos A, B... por
+    orden de id de liga: "División 2 · Grupo B"; si tiene una sola, "División 1".
+    """
     from app.divisions import get_division_standings
 
-    league_ids = [
-        lid for (lid,) in
-        db.session.query(DivisionMember.league_id)
-        .distinct()
-        .order_by(DivisionMember.league_id.asc())
+    rows = (
+        db.session.query(DivisionMember.league_id, db.func.min(DivisionMember.division))
+        .group_by(DivisionMember.league_id)
         .all()
-    ]
+    )
+    by_division = {}
+    for lid, division in rows:
+        by_division.setdefault(division, []).append(lid)
 
     divisions = []
-    for i, lid in enumerate(league_ids, 1):
-        league = db.session.get(League, lid)
-        standings = get_division_standings(lid)
-        if not standings:
-            continue
-        divisions.append({
-            'division_number': i,
-            'league_id': lid,
-            'league_name': league.name if league else f'División {i}',
-            'standings': standings,
-        })
+    for division in sorted(by_division):
+        lids = sorted(by_division[division])
+        for idx, lid in enumerate(lids):
+            league = db.session.get(League, lid)
+            standings = get_division_standings(lid)
+            if not standings:
+                continue
+            group_code = chr(ord('A') + idx) if len(lids) > 1 else None
+            label = f'División {division}' + (f' · Grupo {group_code}' if group_code else '')
+            divisions.append({
+                'division_number': division,
+                'group_code': group_code,
+                'label': label,
+                'league_id': lid,
+                'league_name': league.name if league else label,
+                'standings': standings,
+            })
 
     return jsonify({'divisions': divisions}), 200

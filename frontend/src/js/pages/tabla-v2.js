@@ -345,7 +345,7 @@ function divisionAccordion(div, me) {
   return `
     <div class="div-accordion ${myInDiv ? 'div-accordion--mine' : ''}">
       <button class="div-accordion__header">
-        <span class="div-accordion__title">División ${div.division_number} · Grupo ${div.division_number}</span>
+        <span class="div-accordion__title">${div.label || `División ${div.division_number}`}</span>
         ${myInDiv ? '<span class="div-accordion__badge">Tú</span>' : ''}
         <span class="div-accordion__chevron">▼</span>
       </button>

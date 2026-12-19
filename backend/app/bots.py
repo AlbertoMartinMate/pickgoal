@@ -124,8 +124,9 @@ def _pick_result_by_odds(jornada_match, rng):
     return '2'
 
 
-def generate_bot_predictions_v2(jornada_id):
-    """Generate V2 predictions for all bots for the given jornada."""
+def generate_bot_predictions_v2(jornada_id, commit=True):
+    """Generate V2 predictions for all bots for the given jornada.
+    commit=False: solo flush (para incluirlo en una transacción mayor)."""
     from app import db
     from app.models import User, Jornada, JornadaMatch, PredictionV2, DivisionMember
 
@@ -187,7 +188,10 @@ def generate_bot_predictions_v2(jornada_id):
             covered.add((bot_id, jm.id))
             saved += 1
 
-    db.session.commit()
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
     logger.info('Bot V2 predictions: %d generadas para jornada %d', saved, jornada_id)
 
 
@@ -240,9 +244,11 @@ def transfer_division_slot(league_id, from_id, to_id):
     return {'duelos': n_duelos, 'calendar': n_cal}
 
 
-def displace_bot(league_id, new_user_id=None):
+def displace_bot(league_id, new_user_id=None, bot_user_id=None):
     """
-    Remove the highest-ranked bot from league_id when a real user joins.
+    Remove a bot from league_id when a real user joins: bot_user_id if given
+    (assign_new_user_to_division elige el mejor puesto de bot de la división),
+    otherwise the highest-ranked bot by cached season points.
     If new_user_id is provided, creates a DivisionMember for them inheriting
     the bot's division, position and season points, takes over the bot's
     Duelo records (so computed standings keep the inherited position and
@@ -252,18 +258,24 @@ def displace_bot(league_id, new_user_id=None):
     from app import db
     from app.models import User, DivisionMember
 
-    best_bot = (
-        DivisionMember.query
-        .filter_by(league_id=league_id, is_bot=True)
-        .order_by(
-            DivisionMember.season_div_points.desc(),
-            DivisionMember.season_total_points.desc(),
+    if bot_user_id is not None:
+        best_bot = DivisionMember.query.filter_by(
+            league_id=league_id, user_id=bot_user_id, is_bot=True
+        ).first()
+    else:
+        best_bot = (
+            DivisionMember.query
+            .filter_by(league_id=league_id, is_bot=True)
+            .order_by(
+                DivisionMember.season_div_points.desc(),
+                DivisionMember.season_total_points.desc(),
+            )
+            .first()
         )
-        .first()
-    )
 
     if not best_bot:
-        logger.info('displace_bot: no hay bots en liga %d', league_id)
+        logger.info('displace_bot: no hay bot %s en liga %d',
+                    bot_user_id if bot_user_id is not None else '(ninguno)', league_id)
         return None
 
     displaced_id = best_bot.user_id
@@ -327,38 +339,87 @@ def displace_bot(league_id, new_user_id=None):
     }
 
 
-def assign_new_user_to_division(user_id):
+# División en la que entran los usuarios nuevos (regla del 19/12/2026)
+NEW_USER_DIVISION = 2
+
+
+def best_bot_slot(division=NEW_USER_DIVISION):
     """
-    Place a newly registered real user in the highest division league that
-    still has bots, taking over one bot's slot via displace_bot. Leagues are
-    tried by division ascending (then league id), so División 1 fills first,
-    then División 2, then any further groups.
-    Returns displace_bot's result, or None if no league has a free bot slot.
+    Mejor puesto de bot de la división, en cualquiera de sus grupos:
+      1. mejor posición en la clasificación de su grupo (la que se ve en la
+         app: puntos de división y luego generales);
+      2. empate: el grupo con menos usuarios reales;
+      3. empate: el grupo de menor id de liga.
+    Devuelve {'league_id', 'bot_user_id', 'pos', 'reals'} o None si la
+    división no tiene bots.
     """
-    from sqlalchemy import func
     from app import db
     from app.models import DivisionMember
+    from app.divisions import get_division_standings
 
-    league_ids = [
-        lid for (lid,) in (
-            db.session.query(DivisionMember.league_id)
-            .filter(DivisionMember.is_bot.is_(True))
-            .group_by(DivisionMember.league_id)
-            .order_by(func.min(DivisionMember.division), DivisionMember.league_id)
-            .all()
-        )
-    ]
+    league_ids = sorted(
+        lid for (lid,) in db.session.query(DivisionMember.league_id)
+        .filter(DivisionMember.division == division).distinct().all()
+    )
+    candidates = []
     for lid in league_ids:
-        result = displace_bot(league_id=lid, new_user_id=user_id)
+        rows = get_division_standings(lid)
+        reals = sum(1 for r in rows if not r['is_bot'])
+        best = next((r for r in rows if r['is_bot']), None)
+        if best:
+            candidates.append((best['pos'], reals, lid, best['user_id']))
+    if not candidates:
+        return None
+    pos, reals, lid, bot_id = min(candidates)
+    return {'league_id': lid, 'bot_user_id': bot_id, 'pos': pos, 'reals': reals}
+
+
+def assign_new_user_to_division(user_id):
+    """
+    Coloca a un usuario real recién registrado en el mejor puesto de bot de la
+    División NEW_USER_DIVISION (grupo A, B...; ver best_bot_slot), heredando
+    su hueco vía displace_bot. Primera no recibe usuarios nuevos: sus bots
+    solo salen en el cierre de fase.
+    Returns displace_bot's result, or None if the division has no bot left.
+    """
+    slot = best_bot_slot()
+    if slot:
+        result = displace_bot(league_id=slot['league_id'], new_user_id=user_id,
+                              bot_user_id=slot['bot_user_id'])
         if result:
+            logger.info('assign_new_user_to_division: usuario %d → liga %d, puesto %d (bot %d)',
+                        user_id, slot['league_id'], slot['pos'], slot['bot_user_id'])
             return result
 
     logger.error(
-        'assign_new_user_to_division: ninguna liga tiene bots libres; usuario %d '
+        'assign_new_user_to_division: la División %d no tiene bots libres; usuario %d '
         'queda sin división (abrir un nuevo grupo y restaurarlo desde admin)',
-        user_id,
+        NEW_USER_DIVISION, user_id,
     )
+    _alert_admins_no_bot_slot(user_id)
     return None
+
+
+def _alert_admins_no_bot_slot(user_id):
+    """Push a los administradores: un usuario nuevo se ha quedado sin división."""
+    try:
+        from app import db
+        from app.models import User
+        from app.routes.notifications import send_push_notification
+        user = db.session.get(User, user_id)
+        name = user.username if user else f'#{user_id}'
+        title = '⚠️ PickGoal — Falta un bot en División 2'
+        body = (f'{name} se ha registrado y no hay ningún bot en División {NEW_USER_DIVISION} '
+                'cuyo puesto ocupar: se ha quedado sin división. Abre un grupo nuevo y restáuralo desde admin.')
+        sent = 0
+        for admin in User.query.filter_by(is_admin=True).all():
+            try:
+                sent += send_push_notification(admin.id, title, body, url='/#/admin')
+            except Exception:
+                logger.exception('[push] aviso sin bot: fallo enviando a admin %d', admin.id)
+        logger.info('[push] aviso sin bot (usuario %d): %d enviados', user_id, sent)
+    except Exception:
+        logger.exception('[push] aviso sin bot: error preparando el aviso (usuario %d)', user_id)
 
 
 def replace_inactive_users(league_id, vuelta):
