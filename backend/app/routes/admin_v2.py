@@ -955,6 +955,13 @@ def close_fase():
     if err:
         return err, code
 
+    # Guard: el cierre actual solo admite una liga por división (grupo B, etc.)
+    from app.divisions import assert_single_league_per_division, MultipleGroupsError
+    try:
+        assert_single_league_per_division()
+    except MultipleGroupsError as e:
+        return jsonify({'error': str(e)}), 409
+
     # Guard: no jornada in play. 'upcoming' is allowed (duelos reassigned below).
     from app.models import Jornada
     active_jornadas = Jornada.query.filter(Jornada.status == 'active').all()

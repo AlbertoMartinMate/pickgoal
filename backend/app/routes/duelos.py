@@ -341,8 +341,9 @@ def _generate_calendar(league_id, vuelta):
     db.session.flush()
 
 
-def assign_duelos(jornada_id, league_id):
+def assign_duelos(jornada_id, league_id, commit=True):
     """Assign duelos for a jornada using a pre-generated round-robin calendar.
+    commit=False: solo flush (para incluirlo en una transacción mayor).
 
     On the first round of each vuelta the full 15-round schedule is generated
     and stored in DueloCalendar. Subsequent rounds look up the stored schedule,
@@ -400,4 +401,7 @@ def assign_duelos(jornada_id, league_id):
                 player2_id=entry.player2_id,
             ))
 
-    db.session.commit()
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
