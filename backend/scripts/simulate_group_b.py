@@ -1,349 +1,296 @@
 """
-Simulación de creación de División 2 Grupo B.
+Creación de División 2 · Grupo B: simulación (por defecto) o creación real (--apply).
 
-GARANTÍA: nunca llama a db.session.commit(). Toda la escritura ocurre dentro
-de un SAVEPOINT que se deshace en el bloque finally. La base de datos queda
-exactamente como estaba antes de ejecutar este script.
+Decisiones del 19/12/2026:
+  - J16-J19 son neutras para el grupo B: no se crean duelos ni pronósticos.
+    El grupo empieza de verdad en la J20.
+  - Solo se crea con la J19 cerrada.
+  - Duelos de la J20 con assign_duelos, calendario completo de la vuelta 2 y
+    pronósticos de los bots solo para la J20 (create_division_group).
+
+SIMULACIÓN (por defecto)
+  - Solo contra una base LOCAL (salvo --permitir-remoto: en Postgres las
+    secuencias de ids avanzan aunque haya rollback).
+  - Todo dentro de un SAVEPOINT; Session.commit se convierte en flush; al
+    final, rollback y comprobación de conteos.
+  - Muestra el balance del cierre de fase (regla simétrica) y, con
+    --simular-altas N, dónde entrarían N usuarios nuevos.
+  - --ignorar-j19-abierta (solo simulación): da la J19 por cerrada DENTRO del
+    savepoint para poder simular antes de su cierre.
+
+CREACIÓN REAL (--apply --confirmar-host HOST)
+  - Se niega si el grupo B ya existe o si la J19 no está cerrada.
+  - Una sola transacción: mientras se crea, cualquier commit intermedio
+    aborta; al final, un único commit.
+  - Antes del commit guarda en scripts/backups/ un registro JSON con los ids
+    creados o modificados (liga, bots y su estado anterior, miembros,
+    calendario, duelos, pronósticos) por si hay que deshacerlo; tras el
+    commit lo marca como confirmado.
+
+No arranca el scheduler (no importa run.py).
 
 Uso (desde backend/):
-    python scripts/simulate_group_b.py
-
-Requiere las variables de entorno habituales del backend (DATABASE_URL, etc.).
-Muestra el estado ANTES y DESPUÉS (dentro de la transacción) y luego hace ROLLBACK.
+    DATABASE_URL=<copia local> python scripts/simulate_group_b.py [--simular-altas 18]
+    DATABASE_URL=<base> python scripts/simulate_group_b.py --apply --confirmar-host <host>
 """
+import argparse
+import json
 import os
 import sys
-import random
+from datetime import datetime, timezone
+from urllib.parse import urlparse
 
-# ---------------------------------------------------------------------------
-# Bootstrap — añade el directorio backend/ al path
-# ---------------------------------------------------------------------------
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from app import create_app, db
-from app.models import (
-    League, User, DivisionMember, Duelo, DueloCalendar, Jornada,
-)
-from app.divisions import ROTATION_JORNADAS
+DIVISION_NUM = 2
+LAUNCH_AFTER_J = 19
+FIRST_J = 20
+GROUP_B_NAME = 'PickGoal División 2 Grupo B'
+LOCAL_HOSTS = {'localhost', '127.0.0.1', '::1'}
+BACKUP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'backups')
 
-app = create_app()
-
-# ---------------------------------------------------------------------------
-# Parámetros — ajusta si cambias la jornada de lanzamiento
-# ---------------------------------------------------------------------------
-DIVISION_NUM   = 2
-LEAGUE_SIZE    = 16
-VUELTA         = 2                 # Fase 2 = vuelta 2
-FASE2_FIRST_J  = 16               # J16 = round 1 de vuelta 2
-LAUNCH_JORNADA = 19               # última jornada ya cerrada/en curso al crear el grupo
-
-SEP = "─" * 68
+SEP = '─' * 72
 
 
-def banner(title: str) -> None:
-    print(f"\n{SEP}\n  {title}\n{SEP}")
+def banner(title):
+    print(f'\n{SEP}\n  {title}\n{SEP}')
 
 
-# ---------------------------------------------------------------------------
-# Réplica exacta del algoritmo de duelos.py para mantener coherencia
-# ---------------------------------------------------------------------------
-def _round_robin_schedule(player_ids: list) -> list:
-    """Circle method: returns N-1 rounds of (p1, p2) pairs."""
-    players = list(player_ids)
-    if len(players) % 2 == 1:
-        players.append(None)
-    n = len(players)
-    fixed = players[0]
-    rotating = players[1:]
-    rounds = []
-    for _ in range(n - 1):
-        pairs = [(fixed, rotating[-1])]
-        half = (n - 2) // 2
-        for i in range(half):
-            pairs.append((rotating[i], rotating[n - 3 - i]))
-        rounds.append(pairs)
-        rotating = [rotating[-1]] + rotating[:-1]
-    return rounds
+def parse_args():
+    p = argparse.ArgumentParser()
+    p.add_argument('--apply', action='store_true', help='crea el grupo B de verdad (una transacción)')
+    p.add_argument('--confirmar-host', help='con --apply: host de la base, para no equivocarse de base')
+    p.add_argument('--simular-altas', type=int, default=0,
+                   help='(simulación) N altas de usuarios nuevos tras crear el grupo B')
+    p.add_argument('--ignorar-j19-abierta', action='store_true',
+                   help='(simulación) da la J19 por cerrada dentro del savepoint')
+    p.add_argument('--permitir-remoto', action='store_true',
+                   help='(simulación) permite una base no local (deja huecos en las secuencias)')
+    return p.parse_args()
 
 
-def _print_league_summary(label: str) -> None:
-    print(f"\n{'':4}{label}")
-    rows = (
-        db.session.query(
-            DivisionMember.league_id,
-            League.name,
-            db.func.count(DivisionMember.id).label("total"),
-            db.func.sum(
-                db.case((DivisionMember.is_bot == False, 1), else_=0)  # noqa: E712
-            ).label("reals"),
-            db.func.sum(
-                db.case((DivisionMember.is_bot == True, 1), else_=0)   # noqa: E712
-            ).label("bots"),
-        )
-        .join(League, League.id == DivisionMember.league_id)
-        .group_by(DivisionMember.league_id, League.name)
-        .order_by(DivisionMember.league_id)
-        .all()
-    )
-    for r in rows:
-        div_rows = (
-            db.session.query(DivisionMember.division)
-            .filter_by(league_id=r.league_id)
-            .distinct()
-            .all()
-        )
-        divs = sorted({d[0] for d in div_rows})
-        print(
-            f"  Liga {r.league_id:4d}  div={divs}  "
-            f"reals={r.reals:2d}  bots={r.bots:2d}  total={r.total:2d}  "
-            f"'{r.name}'"
-        )
+class UnexpectedCommit(RuntimeError):
+    pass
 
 
-with app.app_context():
+def main():
+    args = parse_args()
+    url = os.environ.get('DATABASE_URL', '')
+    u = urlparse(url)
+    host = u.hostname or ''
+    print(f'Base de datos: host={host!r} puerto={u.port} base={u.path.lstrip("/")!r}  '
+          f'modo={"CREACIÓN REAL (--apply)" if args.apply else "simulación"}')
 
-    # -----------------------------------------------------------------------
-    banner("ESTADO ACTUAL (ANTES)")
-    # -----------------------------------------------------------------------
+    if args.apply:
+        if args.ignorar_j19_abierta or args.simular_altas or args.permitir_remoto:
+            sys.exit('ABORTO: --apply no admite opciones de simulación.')
+        if args.confirmar_host != host:
+            sys.exit(f'ABORTO: con --apply hay que pasar --confirmar-host {host}')
+    elif host not in LOCAL_HOSTS and not args.permitir_remoto:
+        sys.exit('ABORTO: la simulación solo se ejecuta contra una base local (o --permitir-remoto).')
 
-    _print_league_summary("Ligas con DivisionMember")
+    from sqlalchemy.orm import Session
+    real_commit = Session.commit
+    if args.apply:
+        def _no_commit(self):
+            raise UnexpectedCommit('commit intermedio durante la creación: se aborta todo')
+        Session.commit = _no_commit
+    else:
+        Session.commit = lambda self: self.flush()
 
-    # Bots libres (sin ningún DivisionMember)
-    in_any = {uid for (uid,) in db.session.query(DivisionMember.user_id).all()}
-    free_bots = (
-        User.query.filter_by(is_bot=True)
-        .filter(~User.id.in_(in_any or {0}))
-        .order_by(User.id)
-        .all()
-    )
-    bots_to_create = max(0, LEAGUE_SIZE - len(free_bots))
+    from app import create_app, db
+    db.create_all = lambda *a, **k: None   # no tocar el esquema
+    app = create_app()
 
-    # Jornadas de Fase 2 ya jugadas / en curso
-    past_jornadas = (
-        Jornada.query
-        .filter(Jornada.number >= FASE2_FIRST_J, Jornada.number <= LAUNCH_JORNADA)
-        .order_by(Jornada.number)
-        .all()
-    )
-    rounds_done = len(past_jornadas)   # normalmente 4 (J16-J19)
-    rounds_left = (ROTATION_JORNADAS - rounds_done)  # normalmente 11 (J20-J30)
+    with app.app_context():
+        from app.models import League, User, DivisionMember, Duelo, DueloCalendar, Jornada, PredictionV2
+        from app.divisions import (create_division_group, _standings_with_tiebreaker,
+                                   plan_fase_close_groups, leagues_by_division)
+        from app.bots import assign_new_user_to_division, best_bot_slot
 
-    print(f"\n  Bots libres en el pool :  {len(free_bots)}")
-    print(f"  Bots nuevos a crear    :  {bots_to_create}")
-    print(f"  Jornada de lanzamiento :  J{LAUNCH_JORNADA}")
-    print(f"  Rondas vuelta-2 pasadas:  {rounds_done} (J{FASE2_FIRST_J}–J{LAUNCH_JORNADA})")
-    print(f"  Rondas vuelta-2 futuras:  {rounds_left} (J{LAUNCH_JORNADA+1}–J{FASE2_FIRST_J + ROTATION_JORNADAS - 1})")
-    print(f"  Duelos phantom a crear :  {rounds_done * (LEAGUE_SIZE // 2)}")
-    print(f"  DueloCalendar a crear  :  {rounds_left * (LEAGUE_SIZE // 2)}")
+        def counts():
+            return {
+                'League': League.query.count(),
+                'DivisionMember': DivisionMember.query.count(),
+                'Duelo': Duelo.query.count(),
+                'DueloCalendar': DueloCalendar.query.count(),
+                'User': User.query.count(),
+                'PredictionV2': PredictionV2.query.count(),
+            }
 
-    # Duelos y calendario actuales (para verificar que el rollback funciona)
-    duelos_before     = Duelo.query.count()
-    calendar_before   = DueloCalendar.query.count()
-    dm_before         = DivisionMember.query.count()
-    leagues_before    = db.session.query(DivisionMember.league_id).distinct().count()
-    print(f"\n  Totales actuales → ligas={leagues_before}  DivisionMembers={dm_before}  "
-          f"Duelos={duelos_before}  DueloCalendar={calendar_before}")
+        def leagues_summary():
+            for division, lids in leagues_by_division().items():
+                for lid in lids:
+                    dms = DivisionMember.query.filter_by(league_id=lid).all()
+                    reals, bots = sum(not d.is_bot for d in dms), sum(d.is_bot for d in dms)
+                    print(f'  Liga {lid:3d}  división={division}  reales={reals:2d}  bots={bots:2d}  '
+                          f'total={len(dms):2d}  {db.session.get(League, lid).name!r}')
 
-    # -----------------------------------------------------------------------
-    banner("SIMULACIÓN (SAVEPOINT — siempre ROLLBACK al final)")
-    print("  *** Nada de lo siguiente persiste en la base de datos ***\n")
-    # -----------------------------------------------------------------------
-
-    sp = db.session.begin_nested()   # SAVEPOINT
-
-    try:
-        admin = User.query.filter_by(is_admin=True).first()
+        # ── Comprobaciones previas ──────────────────────────────────────────
+        banner('ESTADO ACTUAL (ANTES)')
+        j_prev = Jornada.query.filter_by(number=LAUNCH_AFTER_J).one()
+        j_first = Jornada.query.filter_by(number=FIRST_J).one()
+        print(f'  J{LAUNCH_AFTER_J}: estado={j_prev.status}   J{FIRST_J}: estado={j_first.status}')
+        if League.query.filter_by(name=GROUP_B_NAME).first():
+            sys.exit('ABORTO: el grupo B ya existe.')
+        if len(leagues_by_division().get(DIVISION_NUM, [])) != 1:
+            sys.exit(f'ABORTO: la División {DIVISION_NUM} no tiene exactamente un grupo.')
+        if j_prev.status != 'finished' and not args.ignorar_j19_abierta:
+            sys.exit(f'ABORTO: la J{LAUNCH_AFTER_J} no está cerrada.')
+        leagues_summary()
+        free_bots = User.query.filter_by(is_bot=True).filter(
+            ~User.id.in_(db.session.query(DivisionMember.user_id))).count()
+        print(f'\n  Bots libres en el pool: {free_bots}')
+        before = counts()
+        print('  Conteos:', '  '.join(f'{k}={v}' for k, v in before.items()))
+        admin = User.query.filter_by(is_admin=True).order_by(User.id).first()
         if admin is None:
-            raise RuntimeError("No se encontró ningún usuario administrador.")
+            sys.exit('ABORTO: no hay ningún usuario administrador')
 
-        # -------------------------------------------------------------------
-        # 1. Crear la Liga Grupo B
-        # -------------------------------------------------------------------
-        group_b = League(
-            name="PickGoal División 2 Grupo B",
-            description="Grupo B de División 2",
-            created_by=admin.id,
-            is_public=False,
-            is_official=True,
-        )
-        db.session.add(group_b)
-        db.session.flush()
-        new_lid = group_b.id
-        print(f"  [1] Liga creada: id={new_lid}  '{group_b.name}'")
+        if args.apply:
+            run_apply(db, real_commit, create_division_group, admin, counts, before, leagues_summary,
+                      Jornada)
+            return
 
-        # -------------------------------------------------------------------
-        # 2. Obtener / crear 16 bots
-        # -------------------------------------------------------------------
-        from werkzeug.security import generate_password_hash
+        # ── Simulación ──────────────────────────────────────────────────────
+        banner('SIMULACIÓN (SAVEPOINT + commits anulados; rollback al final)')
+        sp = db.session.begin_nested()
+        try:
+            if j_prev.status != 'finished':
+                print(f'  ⚠ J{LAUNCH_AFTER_J} abierta: se da por cerrada SOLO dentro de la simulación '
+                      '(--ignorar-j19-abierta). Con --apply se exige cerrada de verdad.')
+                j_prev.status = 'finished'
+                db.session.flush()
+            rec = create_division_group(GROUP_B_NAME, DIVISION_NUM, FIRST_J, admin.id,
+                                        description='Grupo B de División 2')
+            print_record(rec)
 
-        in_any_now = {uid for (uid,) in db.session.query(DivisionMember.user_id).all()}
-        free_now = (
-            User.query.filter_by(is_bot=True)
-            .filter(~User.id.in_(in_any_now or {0}))
-            .order_by(User.id)
-            .limit(LEAGUE_SIZE)
-            .all()
-        )
-        new_bots: list = []
-        while len(free_now) + len(new_bots) < LEAGUE_SIZE:
-            import string
-            suffix = "".join(random.choices(string.digits, k=4))
-            name = f"Bot_{suffix}."
-            while User.query.filter_by(username=name).first():
-                suffix = "".join(random.choices(string.digits, k=4))
-                name = f"Bot_{suffix}."
-            bot = User(
-                username=name,
-                email=f"{name.lower().rstrip('.')}@bots.pickgoal.es",
-                password_hash=generate_password_hash(os.urandom(24).hex()),
-                is_bot=True,
-            )
-            db.session.add(bot)
-            db.session.flush()
-            new_bots.append(bot)
+            banner('ESTADO DESPUÉS (dentro del savepoint)')
+            leagues_summary()
+            after = counts()
+            print('\n  Conteos:', '  '.join(f'{k}={v}' for k, v in after.items()))
+            print('  Δ:      ', '  '.join(f'{k}={after[k] - before[k]:+d}' for k in before))
 
-        bots_for_b = list(free_now) + new_bots
-        print(f"  [2] Bots del pool: {len(free_now)}  |  Bots creados inline: {len(new_bots)}")
+            names, label = print_fase_balance(_standings_with_tiebreaker, plan_fase_close_groups,
+                                              leagues_by_division)
 
-        # -------------------------------------------------------------------
-        # 3. Crear DivisionMembers
-        # -------------------------------------------------------------------
-        for bot in bots_for_b:
-            db.session.add(DivisionMember(
-                league_id=new_lid,
-                user_id=bot.id,
-                is_bot=True,
-                division=DIVISION_NUM,
-                season_div_points=0,
-                season_total_points=0.0,
-                points_offset=0,
-                total_points_offset=0.0,
-            ))
-            bot.current_division = DIVISION_NUM
-            bot.current_league_id = new_lid
-        db.session.flush()
-        print(f"  [3] DivisionMembers creados: {LEAGUE_SIZE} (todos bots, division={DIVISION_NUM})")
+            if args.simular_altas:
+                banner(f'ALTAS SIMULADAS: {args.simular_altas} usuarios nuevos '
+                       '(mejor puesto de bot en División 2)')
+                for i in range(1, args.simular_altas + 1):
+                    slot = best_bot_slot()
+                    nu = User(username=f'sim_alta_{i}', email=f'sim_alta_{i}@example.invalid',
+                              password_hash='x', is_bot=False)
+                    db.session.add(nu)
+                    db.session.flush()
+                    res = assign_new_user_to_division(nu.id)
+                    if not res or not slot:
+                        print(f'  alta {i:2d}: sin hueco de bot en División 2 → quedaría sin división')
+                        continue
+                    print(f'  alta {i:2d}: {label[slot["league_id"]]}, puesto {slot["pos"]:2d}.º '
+                          f'(bot {names.get(slot["bot_user_id"], slot["bot_user_id"])}, '
+                          f'reales en el grupo antes: {slot["reals"]})')
+        finally:
+            sp.rollback()
+            db.session.rollback()
+            banner('ROLLBACK EJECUTADO')
+            check = counts()
+            print('  Conteos:', '  '.join(f'{k}={v}' for k, v in check.items()))
+            same = check == before
+            print(f'\n  Verificación: {"OK — idéntico al estado inicial" if same else "ERROR — los conteos difieren"}')
+            if not same:
+                sys.exit(1)
 
-        # -------------------------------------------------------------------
-        # 4. Generar calendario completo de vuelta 2 (round-robin reproducible)
-        #    Usamos semilla fija para que la simulación sea reproducible.
-        # -------------------------------------------------------------------
-        bot_ids = [b.id for b in bots_for_b]
-        rng = random.Random(42)       # semilla fija → salida reproducible
-        shuffled_ids = list(bot_ids)
-        rng.shuffle(shuffled_ids)
-        all_rounds = _round_robin_schedule(shuffled_ids)   # 15 rondas
 
-        # -------------------------------------------------------------------
-        # 4a. Duelos "phantom" para rondas 1-N (J16-J{LAUNCH_JORNADA})
-        #     Todos 0-0: representan que el grupo no existía / todos bots.
-        # -------------------------------------------------------------------
-        phantom_count = 0
-        for round_idx, pairs in enumerate(all_rounds[:rounds_done]):
-            jornada_num = FASE2_FIRST_J + round_idx
-            jornada = next(
-                (j for j in past_jornadas if j.number == jornada_num), None
-            )
-            if jornada is None:
-                print(f"  AVISO: no se encontró Jornada número {jornada_num} en la BD")
-                continue
-            for p1, p2 in pairs:
-                if p1 is None or p2 is None:
-                    continue   # bye — no debería ocurrir con 16 jugadores
-                db.session.add(Duelo(
-                    jornada_id=jornada.id,
-                    division_league_id=new_lid,
-                    player1_id=p1,
-                    player2_id=p2,
-                    points_player1=0.0,
-                    points_player2=0.0,
-                    winner_id=None,
-                    div_points_p1=0,
-                    div_points_p2=0,
-                ))
-                phantom_count += 1
-        db.session.flush()
-        print(f"  [4a] Duelos phantom J{FASE2_FIRST_J}–J{LAUNCH_JORNADA}: {phantom_count}")
+def print_record(rec):
+    first = rec['first_jornada']['number']
+    print(f'  [1] Liga creada: id={rec["league_id"]}  {rec["league_name"]!r}')
+    print(f'  [2] Miembros (bots): {len(rec["division_member_ids"])}')
+    print(f'  [3] Calendario vuelta {rec["vuelta"]}: {len(rec["calendar_ids"])} entradas '
+          f'(solo se usarán las rondas {(first - 1) % 15 + 1}–15)')
+    print(f'  [4] Duelos: {len(rec["duelo_ids"])}, todos de la J{first} '
+          f'(J16–J{first - 1} neutras, sin duelos); consistencia J{first} ✓')
+    print(f'  [5] Pronósticos nuevos: {len(rec["prediction_ids"])} (solo J{first}; '
+          f'de usuarios que no son del grupo B: {len(rec["prediction_ids_other_users"])})')
 
-        # -------------------------------------------------------------------
-        # 4b. DueloCalendar para rondas futuras (round_number 5-15 → J20-J30)
-        # -------------------------------------------------------------------
-        calendar_count = 0
-        for round_idx, pairs in enumerate(all_rounds[rounds_done:], start=rounds_done):
-            round_number = round_idx + 1
-            for p1, p2 in pairs:
-                if p1 is None:
-                    p1, p2 = p2, None
-                db.session.add(DueloCalendar(
-                    league_id=new_lid,
-                    vuelta=VUELTA,
-                    round_number=round_number,
-                    player1_id=p1,
-                    player2_id=p2,
-                ))
-                calendar_count += 1
-        db.session.flush()
-        print(f"  [4b] DueloCalendar vuelta {VUELTA} rounds {rounds_done+1}–15: {calendar_count}")
 
-        # -------------------------------------------------------------------
-        # Estado DESPUÉS (dentro del SAVEPOINT, antes del rollback)
-        # -------------------------------------------------------------------
-        banner("ESTADO DESPUÉS (dentro del SAVEPOINT)")
+def print_fase_balance(standings_fn, plan_fn, leagues_by_division):
+    banner('BALANCE DEL CIERRE DE FASE (regla simétrica, clasificación actual)')
+    lbd = leagues_by_division()
+    primera_rows = standings_fn(lbd[1][0])
+    seg_lids = lbd[DIVISION_NUM]
+    groups = [(lid, standings_fn(lid)) for lid in seg_lids]
+    plan = plan_fn(primera_rows, groups)
+    names = {r['user_id']: r['username'] for rows in [primera_rows] + [g[1] for g in groups] for r in rows}
+    label = {lid: f'Grupo {chr(65 + i)}' for i, lid in enumerate(seg_lids)}
 
-        _print_league_summary("Ligas con DivisionMember")
+    print('  Bajan de Primera (serpentina):')
+    for r in plan['relegated']:
+        print(f'    {r["pos"]:2d}.º {names[r["user_id"]]:<22} → División 2 · {label[r["to_league_id"]]}'
+              f'{"  (bot)" if r["is_bot"] else ""}')
+    print('  Suben a Primera (solo reales, máx. 2 por grupo):')
+    for lid in seg_lids:
+        txt = ', '.join('%s (%d.º)' % (names[x['user_id']], x['pos']) for x in plan['promoted'][lid])
+        print(f'    {label[lid]}: {txt or "nadie (no hay reales)"}')
+    print('  Bots eliminados de Segunda:')
+    for lid in seg_lids:
+        txt = ', '.join('%s (%d.º)' % (names[x['user_id']], x['pos']) for x in plan['eliminated_bots'][lid])
+        print(f'    {label[lid]}: {txt or "ninguno"}')
+    p = plan['primera']
+    print(f'\n  {"Liga":<22} {"antes":>5} {"bajan":>6} {"suben":>6} {"llegan":>7} {"bots +":>7} '
+          f'{"bots −":>7} {"después":>8}')
+    print(f'  {"Primera":<22} {p["before"]:>5} {p["relegated"]:>6} {"":>6} {p["promoted_in"]:>7} '
+          f'{p["bots_added"]:>7} {0:>7} {p["after"]:>8}')
+    for g in plan['groups']:
+        print(f'  {"División 2 · " + label[g["league_id"]]:<22} {g["before"]:>5} {"":>6} '
+              f'{g["promoted"]:>6} {g["incoming"]:>7} {g["bots_added"]:>7} {g["eliminated_bots"]:>7} '
+              f'{g["after"]:>8}')
+    return names, label
 
-        duelos_after   = Duelo.query.count()
-        calendar_after = DueloCalendar.query.count()
-        dm_after       = DivisionMember.query.count()
-        leagues_after  = db.session.query(DivisionMember.league_id).distinct().count()
-        print(f"\n  Totales → ligas={leagues_after}  DivisionMembers={dm_after}  "
-              f"Duelos={duelos_after}  DueloCalendar={calendar_after}")
-        print(f"\n  Δ ligas           : +{leagues_after - leagues_before}")
-        print(f"  Δ DivisionMembers : +{dm_after - dm_before}")
-        print(f"  Δ Duelos          : +{duelos_after - duelos_before}  ({phantom_count} phantom 0-0)")
-        print(f"  Δ DueloCalendar   : +{calendar_after - calendar_before}")
 
-        # Muestra los primeros 3 emparejamientos del calendario futuro
-        sample = (
-            DueloCalendar.query
-            .filter_by(league_id=new_lid)
-            .order_by(DueloCalendar.round_number)
-            .limit(3)
-            .all()
-        )
-        print(f"\n  Muestra DueloCalendar Grupo B (3 primeras entradas):")
-        for e in sample:
-            u1 = db.session.get(User, e.player1_id)
-            u2 = db.session.get(User, e.player2_id) if e.player2_id else None
-            print(
-                f"    vuelta={e.vuelta}  round={e.round_number:2d}  "
-                f"{u1.username if u1 else '?':20s} vs "
-                f"{u2.username if u2 else 'BYE':20s}"
-            )
+def _write_json(path, data):
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as f:
+        json.dump(data, f, ensure_ascii=False, indent=1, default=str)
 
-        # Equidad: puntos acumulados por todos los miembros del grupo
-        all_div_pts = [
-            dm.season_div_points
-            for dm in DivisionMember.query.filter_by(league_id=new_lid).all()
-        ]
-        print(f"\n  Equidad de partida:")
-        print(f"    season_div_points de los {LEAGUE_SIZE} miembros: "
-              f"min={min(all_div_pts)}  max={max(all_div_pts)}  "
-              f"(todos iguales = {len(set(all_div_pts)) == 1})")
 
-    finally:
-        sp.rollback()   # ← SIEMPRE se ejecuta, haya error o no
-        banner("ROLLBACK EJECUTADO — ningún cambio persiste")
-        duelos_check   = Duelo.query.count()
-        calendar_check = DueloCalendar.query.count()
-        dm_check       = DivisionMember.query.count()
-        leagues_check  = db.session.query(DivisionMember.league_id).distinct().count()
-        print(f"  ligas={leagues_check}  DivisionMembers={dm_check}  "
-              f"Duelos={duelos_check}  DueloCalendar={calendar_check}")
-        ok = (
-            leagues_check  == leagues_before
-            and dm_check   == dm_before
-            and duelos_check == duelos_before
-            and calendar_check == calendar_before
-        )
-        print(f"\n  Verificación rollback: {'OK — idéntico al estado inicial' if ok else 'ERROR — los contadores difieren'}")
+def run_apply(db, real_commit, create_division_group, admin, counts, before, leagues_summary, Jornada):
+    from app.divisions import assert_duelos_consistent
+
+    banner('CREACIÓN REAL (una sola transacción)')
+    os.makedirs(BACKUP_DIR, exist_ok=True)
+    stamp = datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')
+    log_path = os.path.join(BACKUP_DIR, f'group_b_created_{stamp}.json')
+    rec = None
+    try:
+        rec = create_division_group(GROUP_B_NAME, DIVISION_NUM, FIRST_J, admin.id,
+                                    description='Grupo B de División 2')
+        print_record(rec)
+        rec.update({'status': 'pendiente_commit', 'created_at': stamp, 'counts_before': before})
+        _write_json(log_path, rec)
+        print(f'  Registro de ids: {log_path}')
+        real_commit(db.session())
+    except Exception as e:
+        db.session.rollback()
+        if rec is not None:
+            rec['status'] = f'rollback: {e}'
+            _write_json(log_path, rec)
+        sys.exit(f'ABORTO: {e}\nRollback hecho: no se ha creado nada.')
+
+    rec['status'] = 'confirmado'
+    rec['committed_at'] = datetime.now(timezone.utc).isoformat()
+    _write_json(log_path, rec)
+
+    banner('DESPUÉS DEL COMMIT')
+    leagues_summary()
+    after = counts()
+    print('\n  Conteos:', '  '.join(f'{k}={v}' for k, v in after.items()))
+    print('  Δ:      ', '  '.join(f'{k}={after[k] - before[k]:+d}' for k in before))
+    j_first = db.session.get(Jornada, rec['first_jornada']['id'])
+    assert_duelos_consistent(j_first.id, j_first.number)
+    print(f'  Consistencia J{j_first.number} tras el commit: todos los miembros tienen duelo ✓')
+    print(f'\n  CREADO. Registro: {log_path}')
+
+
+if __name__ == '__main__':
+    main()
