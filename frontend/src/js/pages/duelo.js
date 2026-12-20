@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { auth } from '../auth.js';
-import { formatDate, fmtPts, pointsModalHtml, attachPointsModal, teamLogoHtml } from '../ui.js';
+import { formatDate, fmtPts, pointsModalHtml, attachPointsModal, teamLogoHtml, WAITING_LIST_TEXT } from '../ui.js';
 
 let _trackerInterval = null;
 
@@ -52,10 +52,12 @@ export async function renderDuelo(el) {
       el.innerHTML = `
         <div class="container">
           <h1 class="page-title">Duelos</h1>
-          <div class="duelo-empty">
+          ${(await hasNoDivision())
+            ? waitingListHtml()
+            : `<div class="duelo-empty">
             <div class="duelo-empty__icon">🤝</div>
             <p class="duelo-empty__text">No tienes duelos todavía.</p>
-          </div>
+          </div>`}
         </div>
       `;
       return;
@@ -134,7 +136,7 @@ async function loadDueloJornada(el, jornadaInfo, me) {
 
     if (isLive) {
       if (!duelo) {
-        content.innerHTML = emptyDueloHtml();
+        content.innerHTML = (await hasNoDivision()) ? waitingListHtml() : emptyDueloHtml();
         return;
       }
       content.innerHTML = buildActiveDueloHtml(duelo, me);
@@ -333,6 +335,25 @@ function buildPastDueloHtml(info, duelo, me) {
 
     <h2 class="section-title">Clasificación divisional</h2>
     <div id="divisionStandings"><div class="loading"><div class="loading__spinner"></div></div></div>
+  `;
+}
+
+// Sin división = league_id null en /v2/clasificacion/division (ver WAITING_LIST_TEXT).
+async function hasNoDivision() {
+  try {
+    const { league_id } = await api.clasificacion.division();
+    return league_id == null;
+  } catch {
+    return false;
+  }
+}
+
+function waitingListHtml() {
+  return `
+    <div class="duelo-empty">
+      <div class="duelo-empty__icon">⏳</div>
+      <p class="duelo-empty__text">${WAITING_LIST_TEXT}</p>
+    </div>
   `;
 }
 
