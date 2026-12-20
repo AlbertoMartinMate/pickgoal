@@ -85,7 +85,9 @@ def assert_duelos_consistent(jornada_id, jornada_number=None):
 def get_division_standings(league_id):
     """
     Compute division standings for a league dynamically from Duelo records.
-    Returns list of dicts sorted by pts_division DESC, pts_general DESC.
+    Única fuente del orden de una liga de división (tabla, sombreado, Inicio,
+    perfil, duelos, /all-divisions, posiciones guardadas, altas y cierre de
+    fase): ordenada con rank_standings.
     """
     from app import db
     from app.models import DivisionMember, Duelo, User
@@ -155,20 +157,90 @@ def get_division_standings(league_id):
             'p': p,
             'pts_division': pts_div,
             'pts_general': round(pts_total, 2),
+            '_seniority': dm.id,
         })
 
-    standings.sort(key=lambda x: (-x['pts_division'], -x['pts_general']))
-    for i, row in enumerate(standings):
-        pos = i + 1
-        row['pos'] = pos
-        if pos <= 4:
-            row['zone'] = 'promotion'
-        elif pos >= 13:
-            row['zone'] = 'relegation'
-        else:
-            row['zone'] = 'mid'
+    standings = rank_standings(standings, _head_to_head_points(league_id))
+    n = len(standings)
+    for row in standings:
+        row.pop('_seniority', None)
+        row['zone'] = division_zone(row['division'], row['pos'], n)
 
     return standings
+
+
+def _head_to_head_points(league_id):
+    """
+    {(a, b): puntos de división que a sacó contra b} en los duelos resueltos de
+    la fase actual de la liga (jornadas posteriores al último cierre de fase de
+    su temporada). Se usan div_points, no winner_id: cuando un usuario sustituye
+    a un bot, winner_id puede seguir apuntando al bot.
+    """
+    from app import db
+    from app.models import Duelo, Jornada, FaseResult
+
+    rows = (db.session.query(Duelo, Jornada.season_id, Jornada.number)
+            .join(Jornada, Jornada.id == Duelo.jornada_id)
+            .filter(Duelo.division_league_id == league_id).all())
+    cutoff = {}
+    h2h = {}
+    for d, season_id, number in rows:
+        if d.player1_id == d.player2_id:
+            continue
+        if (d.div_points_p1 or 0) + (d.div_points_p2 or 0) == 0:
+            continue  # sin resolver
+        if season_id not in cutoff:
+            cutoff[season_id] = (db.session.query(db.func.max(FaseResult.last_jornada_number))
+                                 .filter(FaseResult.season_id == season_id).scalar() or 0)
+        if number <= cutoff[season_id]:
+            continue  # fase anterior
+        for a, b, pts in ((d.player1_id, d.player2_id, d.div_points_p1 or 0),
+                          (d.player2_id, d.player1_id, d.div_points_p2 or 0)):
+            h2h[(a, b)] = h2h.get((a, b), 0) + pts
+    return h2h
+
+
+def rank_standings(rows, h2h):
+    """
+    Ordena una clasificación de división y pone 'pos'. Regla (usuario, 20/12/2026):
+      1. Puntos de división.
+      2. Empate entre exactamente 2: gana quien sacó más puntos de división en
+         sus duelos directos de la fase (h2h).
+      3. Empate entre 3 o más, o entre 2 que no se han enfrentado en la fase o
+         empataron: puntos generales (los de la clasificación general).
+      4. Si aún empatan: antigüedad en la liga (DivisionMember.id, clave
+         '_seniority' si existe).
+    """
+    def general_key(r):
+        return (-r['pts_general'], r.get('_seniority', 0), r['user_id'])
+
+    by_pts = {}
+    for r in rows:
+        by_pts.setdefault(r['pts_division'], []).append(r)
+    ordered = []
+    for pts in sorted(by_pts, reverse=True):
+        tied = sorted(by_pts[pts], key=general_key)
+        if len(tied) == 2:
+            a, b = tied
+            pa, pb = h2h.get((a['user_id'], b['user_id']), 0), h2h.get((b['user_id'], a['user_id']), 0)
+            if pb > pa:
+                tied = [b, a]
+        ordered.extend(tied)
+    for i, r in enumerate(ordered):
+        r['pos'] = i + 1
+    return ordered
+
+
+def division_zone(division, pos, n):
+    """
+    Zona (sombreado) de una posición según la regla de cierre de fase:
+      - División 1: sin ascenso; descenso para los FASE_PRIMERA_RELEGATION últimos.
+      - División 2 (cada grupo): ascenso para los FASE_SEGUNDA_PROMOTION primeros;
+        sin descenso (no hay división inferior).
+    """
+    if division == 1:
+        return 'relegation' if pos > n - FASE_PRIMERA_RELEGATION else 'mid'
+    return 'promotion' if pos <= FASE_SEGUNDA_PROMOTION else 'mid'
 
 
 def process_rotation(season_id, close_season=False):
@@ -292,9 +364,9 @@ def close_season(season_id):
 
 def _standings_with_tiebreaker(league_id):
     """
-    Like get_division_standings but sorted by:
-    pts_division DESC → g (wins) DESC → User.total_points_all_time DESC.
-    Also injects 'total_points_all_time' into each row.
+    Clasificación para el cierre de fase y el historial: exactamente el orden de
+    get_division_standings (rank_standings), sin reordenar. Añade
+    'total_points_all_time' a cada fila (dato informativo).
     """
     from app.models import User
 
@@ -302,15 +374,6 @@ def _standings_with_tiebreaker(league_id):
     for row in rows:
         u = User.query.get(row['user_id'])
         row['total_points_all_time'] = u.total_points_all_time if u else 0
-
-    rows.sort(key=lambda x: (
-        -x['pts_division'],
-        -x['g'],
-        -x['total_points_all_time'],
-    ))
-    for i, row in enumerate(rows):
-        row['pos'] = i + 1
-
     return rows
 
 
@@ -555,7 +618,7 @@ def process_fase_close():
     End-of-fase handler (manual, run once from admin on 23N or similar):
 
     1. Find Primera (division=1) and Segunda (division=2) leagues.
-    2. Compute standings with tiebreaker: pts_division → g → total_points_all_time.
+    2. Compute standings (get_division_standings / rank_standings).
     3. Primera: top 2 symbolic ascent (stay), positions 3-12 stay, bottom 4 relegate.
     4. Segunda: top 2 promote to Primera, positions 3-14 stay, bottom 2 eliminated
        (prefer bots/inactives first).

@@ -81,8 +81,8 @@ export function pointsModalHtml() {
             <li>Cada liga está formada por <strong>16 jugadores</strong>.</li>
             <li>Al final de cada vuelta (15 jornadas) se producen ascensos y descensos:
               <ul class="points-modal__list points-modal__list--inner">
-                <li>Top 4 → suben de división</li>
-                <li>Últimos 4 → bajan de división</li>
+                <li>División 1: los 4 últimos → bajan a División 2</li>
+                <li>División 2: los 2 primeros de cada grupo → suben a División 1</li>
               </ul>
             </li>
           </ul>

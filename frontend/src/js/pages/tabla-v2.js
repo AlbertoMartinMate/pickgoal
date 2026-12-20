@@ -307,7 +307,7 @@ async function renderMiDivision(me) {
             <tr><th>#</th><th>Usuario</th><th>PJ</th><th>G</th><th>E</th><th>P</th><th>Pts</th></tr>
           </thead>
           <tbody>
-            ${standings.map(row => divisionRow(row, me)).join('')}
+            ${standings.map((row, i, rows) => divisionRow(row, me, rows[i - 1])).join('')}
           </tbody>
         </table>
       </div>
@@ -360,7 +360,7 @@ function divisionAccordion(div, me) {
               <tr><th>#</th><th>Usuario</th><th>PJ</th><th>G</th><th>E</th><th>P</th><th>Pts</th></tr>
             </thead>
             <tbody>
-              ${div.standings.map(row => divisionRow(row, me)).join('')}
+              ${div.standings.map((row, i, rows) => divisionRow(row, me, rows[i - 1])).join('')}
             </tbody>
           </table>
         </div>
@@ -419,7 +419,7 @@ function setupUserContextMenu(container, me) {
   });
 }
 
-function divisionRow(row, me) {
+function divisionRow(row, me, prev) {
   const isMe = me && row.user_id === me.id;
   const zoneStyle = row.zone === 'promotion'
     ? 'background:rgba(0,255,135,0.08)'
@@ -427,9 +427,11 @@ function divisionRow(row, me) {
       ? 'background:rgba(255,56,96,0.08)'
       : '';
 
-  const separatorBefore = row.pos === 5
+  // Línea tras la zona de ascenso y antes de la de descenso (las zonas
+  // dependen de la división; las calcula el backend).
+  const separatorBefore = prev && prev.zone === 'promotion' && row.zone !== 'promotion'
     ? '<tr class="div-separator div-separator--top"><td colspan="7"></td></tr>'
-    : row.pos === 13
+    : prev && prev.zone !== 'relegation' && row.zone === 'relegation'
       ? '<tr class="div-separator div-separator--bottom"><td colspan="7"></td></tr>'
       : '';
 
