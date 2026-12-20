@@ -244,7 +244,7 @@ def transfer_division_slot(league_id, from_id, to_id):
     return {'duelos': n_duelos, 'calendar': n_cal}
 
 
-def displace_bot(league_id, new_user_id=None, bot_user_id=None):
+def displace_bot(league_id, new_user_id=None, bot_user_id=None, commit=True):
     """
     Remove a bot from league_id when a real user joins: bot_user_id if given
     (assign_new_user_to_division elige el mejor puesto de bot de la división),
@@ -253,6 +253,7 @@ def displace_bot(league_id, new_user_id=None, bot_user_id=None):
     the bot's division, position and season points, takes over the bot's
     Duelo records (so computed standings keep the inherited position and
     points) and replaces the bot in the DueloCalendar (transfer_division_slot).
+    commit=False: solo flush (para incluirlo en una transacción mayor).
     Returns a dict with displacement info, or None if no bots found.
     """
     from app import db
@@ -326,7 +327,10 @@ def displace_bot(league_id, new_user_id=None, bot_user_id=None):
                 league_id, displaced_id, new_user_id
             )['calendar']
 
-    db.session.commit()
+    if commit:
+        db.session.commit()
+    else:
+        db.session.flush()
     logger.info(
         'Bot %d desplazado de liga %d; nuevo usuario: %s; calendario parcheado: %d entradas',
         displaced_id, league_id, new_user_id, patched_entries,
@@ -398,6 +402,102 @@ def assign_new_user_to_division(user_id):
     )
     _alert_admins_no_bot_slot(user_id)
     return None
+
+
+def waiting_users(since, exclude_usernames=()):
+    """
+    Usuarios reales sin DivisionMember registrados desde `since` (datetime UTC
+    sin zona, como User.created_at), sin los nombres de exclude_usernames.
+    Orden: el primero en registrarse, primero.
+    """
+    from app import db
+    from app.models import User, DivisionMember
+
+    return (
+        User.query
+        .filter(User.is_bot.is_(False), User.created_at >= since,
+                ~User.id.in_(db.session.query(DivisionMember.user_id)),
+                ~User.username.in_(list(exclude_usernames)))
+        .order_by(User.created_at.asc(), User.id.asc())
+        .all()
+    )
+
+
+def place_waiting_users(since, exclude_usernames=(), division=NEW_USER_DIVISION,
+                        removable_bot_prediction_ids=()):
+    """
+    Coloca a los usuarios en espera (waiting_users) con la misma lógica que el
+    registro: cada uno, en orden de alta, ocupa el mejor puesto de bot de la
+    división (best_bot_slot) y hereda su hueco con displace_bot (duelos y
+    calendario incluidos). NO hace commit: forma parte de la transacción de
+    quien la llama.
+
+    removable_bot_prediction_ids: pronósticos de bots creados en esta misma
+    transacción (p.ej. los de create_division_group). Los del bot desplazado
+    que estén ahí se borran, para no dejar pronósticos de un bot que ya no es
+    miembro. Los demás pronósticos del bot no se tocan.
+
+    Devuelve una lista con un registro por usuario, con lo necesario para
+    deshacerlo: el estado anterior del bot y del usuario, y los ids de duelos,
+    calendario y pronósticos afectados.
+    """
+    from app import db
+    from sqlalchemy import or_
+    from app.models import User, DivisionMember, Duelo, DueloCalendar, PredictionV2
+
+    removable = set(removable_bot_prediction_ids)
+    records = []
+    for user in waiting_users(since, exclude_usernames):
+        rec = {'user_id': user.id, 'username': user.username,
+               'user_created_at': user.created_at.isoformat() if user.created_at else None,
+               'user_before': {'current_division': user.current_division,
+                               'current_league_id': user.current_league_id}}
+        slot = best_bot_slot(division)
+        if not slot:
+            rec['placed'] = False
+            records.append(rec)
+            continue
+        lid, bot_id = slot['league_id'], slot['bot_user_id']
+        bot_dm = DivisionMember.query.filter_by(league_id=lid, user_id=bot_id, is_bot=True).one()
+        bot_user = db.session.get(User, bot_id)
+        rec['bot_before'] = {
+            'division_member_id': bot_dm.id, 'league_id': lid, 'user_id': bot_id,
+            'username': bot_user.username if bot_user else None,
+            'division': bot_dm.division, 'position': bot_dm.position,
+            'season_div_points': bot_dm.season_div_points,
+            'season_total_points': bot_dm.season_total_points,
+            'points_offset': bot_dm.points_offset,
+            'total_points_offset': bot_dm.total_points_offset,
+            'joined_at': bot_dm.joined_at.isoformat() if bot_dm.joined_at else None,
+            'current_division': bot_user.current_division if bot_user else None,
+            'current_league_id': bot_user.current_league_id if bot_user else None,
+        }
+        rec['duelo_ids'] = [d.id for d in Duelo.query.filter(
+            Duelo.division_league_id == lid,
+            or_(Duelo.player1_id == bot_id, Duelo.player2_id == bot_id)).all()]
+        rec['calendar_ids'] = [e.id for e in DueloCalendar.query.filter(
+            DueloCalendar.league_id == lid,
+            or_(DueloCalendar.player1_id == bot_id, DueloCalendar.player2_id == bot_id)).all()]
+
+        displace_bot(league_id=lid, new_user_id=user.id, bot_user_id=bot_id, commit=False)
+
+        dropped = []
+        if removable:
+            for p in PredictionV2.query.filter(PredictionV2.user_id == bot_id,
+                                               PredictionV2.id.in_(list(removable))).all():
+                dropped.append({'id': p.id, 'jornada_match_id': p.jornada_match_id,
+                                'predicted_result': p.predicted_result,
+                                'units_wagered': p.units_wagered})
+                db.session.delete(p)
+        db.session.flush()
+        new_dm = DivisionMember.query.filter_by(league_id=lid, user_id=user.id).one()
+        rec.update({'placed': True, 'league_id': lid, 'pos': slot['pos'],
+                    'reals_before': slot['reals'], 'division_member_id': new_dm.id,
+                    'dropped_bot_predictions': dropped})
+        logger.info('place_waiting_users: usuario %d → liga %d, puesto %d (bot %d)',
+                    user.id, lid, slot['pos'], bot_id)
+        records.append(rec)
+    return records
 
 
 def _alert_admins_no_bot_slot(user_id):

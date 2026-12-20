@@ -27,11 +27,20 @@ CREACIÓN REAL (--apply --confirmar-host HOST)
     calendario, duelos, pronósticos) por si hay que deshacerlo; tras el
     commit lo marca como confirmado.
 
+USUARIOS EN ESPERA (--colocar-espera, en simulación o con --apply)
+  - Tras crear el grupo, coloca a los usuarios reales sin división registrados
+    desde el 20/12/2026 (WAITING_SINCE) con la misma lógica que el registro
+    (mejor puesto de bot, displace_bot): heredan el hueco del bot, con su duelo
+    de la J20 y su calendario. Excluidos siempre: WAITING_EXCLUDE.
+  - Los pronósticos de la J20 que se acaban de crear para el bot desplazado se
+    borran (quedan en el registro). En la misma transacción que la creación.
+  - --simular-espera N (solo simulación): crea N usuarios en espera ficticios.
+
 No arranca el scheduler (no importa run.py).
 
 Uso (desde backend/):
     DATABASE_URL=<copia local> python scripts/simulate_group_b.py [--simular-altas 18]
-    DATABASE_URL=<base> python scripts/simulate_group_b.py --apply --confirmar-host <host>
+    DATABASE_URL=<base> python scripts/simulate_group_b.py --apply --confirmar-host <host> [--colocar-espera]
 """
 import argparse
 import json
@@ -47,6 +56,10 @@ LAUNCH_AFTER_J = 19
 FIRST_J = 20
 GROUP_B_NAME = 'PickGoal División 2 Grupo B'
 LOCAL_HOSTS = {'localhost', '127.0.0.1', '::1'}
+# Usuarios en espera: reales sin división registrados desde esta fecha (UTC),
+# salvo los excluidos a propósito (decisión del usuario, 20/12/2026).
+WAITING_SINCE = datetime(2026, 12, 20)
+WAITING_EXCLUDE = ('PG Admin', 'Nené', 'Jaime Gallego', 'Jhon')
 BACKUP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'backups')
 
 SEP = '─' * 72
@@ -64,6 +77,10 @@ def parse_args():
                    help='(simulación) N altas de usuarios nuevos tras crear el grupo B')
     p.add_argument('--ignorar-j19-abierta', action='store_true',
                    help='(simulación) da la J19 por cerrada dentro del savepoint')
+    p.add_argument('--colocar-espera', action='store_true',
+                   help='tras crear el grupo, coloca a los usuarios en espera (ver WAITING_SINCE)')
+    p.add_argument('--simular-espera', type=int, default=0,
+                   help='(simulación) crea N usuarios en espera ficticios antes de colocarlos')
     p.add_argument('--permitir-remoto', action='store_true',
                    help='(simulación) permite una base no local (deja huecos en las secuencias)')
     return p.parse_args()
@@ -82,11 +99,13 @@ def main():
           f'modo={"CREACIÓN REAL (--apply)" if args.apply else "simulación"}')
 
     if args.apply:
-        if args.ignorar_j19_abierta or args.simular_altas or args.permitir_remoto:
+        if args.ignorar_j19_abierta or args.simular_altas or args.permitir_remoto or args.simular_espera:
             sys.exit('ABORTO: --apply no admite opciones de simulación.')
         if args.confirmar_host != host:
             sys.exit(f'ABORTO: con --apply hay que pasar --confirmar-host {host}')
-    elif host not in LOCAL_HOSTS and not args.permitir_remoto:
+    if args.simular_espera and not args.colocar_espera:
+        sys.exit('ABORTO: --simular-espera necesita --colocar-espera.')
+    if not args.apply and host not in LOCAL_HOSTS and not args.permitir_remoto:
         sys.exit('ABORTO: la simulación solo se ejecuta contra una base local (o --permitir-remoto).')
 
     from sqlalchemy.orm import Session
@@ -106,7 +125,7 @@ def main():
         from app.models import League, User, DivisionMember, Duelo, DueloCalendar, Jornada, PredictionV2
         from app.divisions import (create_division_group, _standings_with_tiebreaker,
                                    plan_fase_close_groups, leagues_by_division)
-        from app.bots import assign_new_user_to_division, best_bot_slot
+        from app.bots import assign_new_user_to_division, best_bot_slot, waiting_users, place_waiting_users
 
         def counts():
             return {
@@ -146,10 +165,17 @@ def main():
         admin = User.query.filter_by(is_admin=True).order_by(User.id).first()
         if admin is None:
             sys.exit('ABORTO: no hay ningún usuario administrador')
+        print_waiting(User, DivisionMember, waiting_users)
+
+        def place_waiting(rec):
+            res = place_waiting_users(WAITING_SINCE, WAITING_EXCLUDE,
+                                      removable_bot_prediction_ids=rec['prediction_ids'])
+            print_placed(res, rec['league_id'])
+            return res
 
         if args.apply:
             run_apply(db, real_commit, create_division_group, admin, counts, before, leagues_summary,
-                      Jornada)
+                      Jornada, place_waiting if args.colocar_espera else None)
             return
 
         # ── Simulación ──────────────────────────────────────────────────────
@@ -164,6 +190,19 @@ def main():
             rec = create_division_group(GROUP_B_NAME, DIVISION_NUM, FIRST_J, admin.id,
                                         description='Grupo B de División 2')
             print_record(rec)
+
+            if args.colocar_espera:
+                banner('USUARIOS EN ESPERA → GRUPO B')
+                for i in range(1, args.simular_espera + 1):
+                    db.session.add(User(username=f'sim_espera_{i}', email=f'sim_espera_{i}@example.invalid',
+                                        password_hash='x', is_bot=False))
+                    db.session.flush()
+                if args.simular_espera:
+                    print(f'  (+{args.simular_espera} usuarios en espera ficticios: sim_espera_N)')
+                place_waiting(rec)
+                from app.divisions import assert_duelos_consistent
+                assert_duelos_consistent(rec['first_jornada']['id'], FIRST_J)
+                print(f'  Consistencia J{FIRST_J} tras colocarlos: todos los miembros tienen duelo ✓')
 
             banner('ESTADO DESPUÉS (dentro del savepoint)')
             leagues_summary()
@@ -214,6 +253,38 @@ def print_record(rec):
           f'de usuarios que no son del grupo B: {len(rec["prediction_ids_other_users"])})')
 
 
+def print_waiting(User, DivisionMember, waiting_users):
+    print(f'\n  Usuarios en espera (reales sin división, alta desde {WAITING_SINCE:%d/%m/%Y}):')
+    ws = waiting_users(WAITING_SINCE, WAITING_EXCLUDE)
+    for u in ws:
+        print(f'    id={u.id:<4} {u.username:<22} alta {u.created_at:%d/%m %H:%M} UTC')
+    if not ws:
+        print('    ninguno')
+    print('  Excluidos a propósito:')
+    for name in WAITING_EXCLUDE:
+        u = User.query.filter_by(username=name).first()
+        if not u:
+            print(f'    {name:<22} ⚠ no existe con ese nombre')
+            continue
+        dm = DivisionMember.query.filter_by(user_id=u.id).first()
+        print(f'    {name:<22} id={u.id:<4} {"con división" if dm else "sin división"}  '
+              f'alta {u.created_at:%d/%m/%Y}')
+
+
+def print_placed(res, group_b_id):
+    if not res:
+        print('  No hay usuarios en espera: no se coloca a nadie.')
+    for r in res:
+        if not r['placed']:
+            print(f'  {r["username"]:<22} ⚠ sin hueco de bot: sigue en espera')
+            continue
+        where = 'Grupo B' if r['league_id'] == group_b_id else f'liga {r["league_id"]}'
+        print(f'  {r["username"]:<22} → {where}, puesto {r["pos"]:2d}.º en lugar de '
+              f'{r["bot_before"]["username"]}: {len(r["duelo_ids"])} duelo(s) y '
+              f'{len(r["calendar_ids"])} entradas de calendario heredadas; '
+              f'{len(r["dropped_bot_predictions"])} pronósticos del bot borrados')
+
+
 def print_fase_balance(standings_fn, plan_fn, leagues_by_division):
     banner('BALANCE DEL CIERRE DE FASE (regla simétrica, clasificación actual)')
     lbd = leagues_by_division()
@@ -254,7 +325,8 @@ def _write_json(path, data):
         json.dump(data, f, ensure_ascii=False, indent=1, default=str)
 
 
-def run_apply(db, real_commit, create_division_group, admin, counts, before, leagues_summary, Jornada):
+def run_apply(db, real_commit, create_division_group, admin, counts, before, leagues_summary, Jornada,
+              place_waiting=None):
     from app.divisions import assert_duelos_consistent
 
     banner('CREACIÓN REAL (una sola transacción)')
@@ -266,6 +338,9 @@ def run_apply(db, real_commit, create_division_group, admin, counts, before, lea
         rec = create_division_group(GROUP_B_NAME, DIVISION_NUM, FIRST_J, admin.id,
                                     description='Grupo B de División 2')
         print_record(rec)
+        if place_waiting:
+            banner('USUARIOS EN ESPERA → GRUPO B (misma transacción)')
+            rec['waiting_users'] = place_waiting(rec)
         rec.update({'status': 'pendiente_commit', 'created_at': stamp, 'counts_before': before})
         _write_json(log_path, rec)
         print(f'  Registro de ids: {log_path}')
@@ -288,6 +363,10 @@ def run_apply(db, real_commit, create_division_group, admin, counts, before, lea
     print('  Δ:      ', '  '.join(f'{k}={after[k] - before[k]:+d}' for k in before))
     j_first = db.session.get(Jornada, rec['first_jornada']['id'])
     assert_duelos_consistent(j_first.id, j_first.number)
+    placed = [r for r in rec.get('waiting_users', []) if r['placed']]
+    if placed:
+        print(f'  Usuarios en espera colocados: {len(placed)} '
+              f'({", ".join(r["username"] for r in placed)})')
     print(f'  Consistencia J{j_first.number} tras el commit: todos los miembros tienen duelo ✓')
     print(f'\n  CREADO. Registro: {log_path}')
 
