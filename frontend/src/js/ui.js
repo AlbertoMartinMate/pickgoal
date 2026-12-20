@@ -1,5 +1,12 @@
 let toastTimeout = null;
 
+// Usuario real sin división (no quedaba ningún bot al registrarse). Se detecta
+// con league_id null en /v2/clasificacion/division; nunca con current_division
+// ni current_league_id, que pueden estar desactualizados.
+export const WAITING_LIST_TEXT =
+  'Estás en lista de espera para entrar en una división. Te daremos puesto en cuanto haya hueco. ' +
+  'Mientras tanto puedes pronosticar la jornada, y tus aciertos cuentan para tus estadísticas.';
+
 export function showToast(message, type = 'success') {
   let toast = document.getElementById('toast');
   if (!toast) {

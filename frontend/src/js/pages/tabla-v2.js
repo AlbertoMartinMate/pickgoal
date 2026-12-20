@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { auth } from '../auth.js';
 import { renderTablon } from './tablon.js';
-import { pointsModalHtml, attachPointsModal, fmtPts } from '../ui.js';
+import { pointsModalHtml, attachPointsModal, fmtPts, WAITING_LIST_TEXT } from '../ui.js';
 
 export async function renderTablaV2(el, { query = {} } = {}) {
   el.innerHTML = '<div class="loading"><div class="loading__spinner"></div></div>';
@@ -289,10 +289,14 @@ async function renderMiDivision(me) {
   if (!panel) return;
 
   try {
-    const { standings } = await api.clasificacion.division();
+    const { standings, league_id } = await api.clasificacion.division();
 
+    if (league_id == null) {
+      panel.innerHTML = `<p class="empty">${WAITING_LIST_TEXT}</p>`;
+      return;
+    }
     if (standings.length === 0) {
-      panel.innerHTML = '<p class="empty">Todavía no perteneces a ninguna división.</p>';
+      panel.innerHTML = '<p class="empty">Todavía no hay clasificación disponible.</p>';
       return;
     }
 
