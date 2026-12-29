@@ -22,9 +22,10 @@ def has_visible_part(name):
 
 
 def public_name_owner(name, existing_names):
-    """El nombre existente que se mostraría igual que `name`, o None."""
-    shown = public_name(name)
+    """El nombre existente que se mostraría igual que `name` sin distinguir
+    mayúsculas (Flowzeta34 = flowzeta34), o None."""
+    shown = (public_name(name) or '').casefold()
     for other in existing_names:
-        if public_name(other) == shown:
+        if (public_name(other) or '').casefold() == shown:
             return other
     return None

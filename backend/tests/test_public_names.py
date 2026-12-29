@@ -195,3 +195,25 @@ def test_existing_collisions_untouched_and_login_works(app):
         r = client.post('/api/auth/login', json={'identifier': ident, 'password': 'secreto1'})
         assert r.status_code == 200, r.get_json()
     assert {u.username for u in User.query.all()} >= {'pepe@a.com', 'pepe'}
+
+
+@pytest.mark.parametrize('existing, new', [
+    ('flowzeta34@gmail.com', 'Flowzeta34'),
+    ('Flowzeta34', 'flowzeta34@otro.com'),
+    ('LUCA@vige.it', 'luca@gmail.com'),
+    ('martin', 'Martin'),                 # también sin @: solo afecta a altas nuevas
+])
+def test_register_collision_is_case_insensitive(app, make_user, existing, new):
+    make_user(existing)
+    db.session.commit()
+    resp = _register(app, new)
+    assert resp.status_code == 409
+    assert 'ya usa otro jugador' in resp.get_json()['error']
+
+
+def test_existing_case_variants_untouched(app, make_user):
+    """Los nombres que ya existen y solo difieren en mayúsculas no se tocan."""
+    from app.models import User
+    make_user('pepa'); make_user('Pepa@x.com')
+    db.session.commit()
+    assert {u.username for u in User.query.all()} >= {'pepa', 'Pepa@x.com'}
