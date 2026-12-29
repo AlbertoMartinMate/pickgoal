@@ -162,9 +162,15 @@ def get_division_standings(league_id):
 
     standings = rank_standings(standings, _head_to_head_points(league_id))
     n = len(standings)
+    lower = {}
     for row in standings:
         row.pop('_seniority', None)
-        row['zone'] = division_zone(row['division'], row['pos'], n)
+        d = row['division']
+        if d not in lower:
+            lower[d] = db.session.query(
+                DivisionMember.query.filter(DivisionMember.division == (d or 0) + 1).exists()
+            ).scalar()
+        row['zone'] = division_zone(d, row['pos'], n, lower[d])
 
     return standings
 
@@ -231,16 +237,20 @@ def rank_standings(rows, h2h):
     return ordered
 
 
-def division_zone(division, pos, n):
+def division_zone(division, pos, n, has_lower_division):
     """
     Zona (sombreado) de una posición según la regla de cierre de fase:
-      - División 1: sin ascenso; descenso para los FASE_PRIMERA_RELEGATION últimos.
-      - División 2 (cada grupo): ascenso para los FASE_SEGUNDA_PROMOTION primeros;
-        sin descenso (no hay división inferior).
+      - Ascenso: los FASE_SEGUNDA_PROMOTION primeros de cada grupo, en toda
+        división por debajo de la 1 (la División 1 no tiene ascenso).
+      - Descenso: los FASE_PRIMERA_RELEGATION últimos de cada grupo, solo si
+        existe la división inferior (hoy: División 1 sí; División 2 no hasta
+        que exista la División 3, y entonces aparece sola).
     """
-    if division == 1:
-        return 'relegation' if pos > n - FASE_PRIMERA_RELEGATION else 'mid'
-    return 'promotion' if pos <= FASE_SEGUNDA_PROMOTION else 'mid'
+    if has_lower_division and pos > n - FASE_PRIMERA_RELEGATION:
+        return 'relegation'
+    if division != 1 and pos <= FASE_SEGUNDA_PROMOTION:
+        return 'promotion'
+    return 'mid'
 
 
 def process_rotation(season_id, close_season=False):

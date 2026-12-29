@@ -1,14 +1,17 @@
 """Zonas (sombreado) de la clasificación según la división:
 División 1 sin ascenso y con descenso de 4; División 2 con ascenso solo para
-los 2 primeros de cada grupo y sin descenso."""
+los 2 primeros de cada grupo y sin descenso mientras no exista la División 3
+(en cuanto exista, el descenso aparece solo)."""
 from flask_jwt_extended import create_access_token
 
 from app import db
 from app.divisions import division_zone, get_division_standings
 
 
-def _zones(division, n=16):
-    return [division_zone(division, pos, n) for pos in range(1, n + 1)]
+def _zones(division, n=16, has_lower=None):
+    if has_lower is None:
+        has_lower = division == 1
+    return [division_zone(division, pos, n, has_lower) for pos in range(1, n + 1)]
 
 
 def test_division_1_relegation_bottom_4_no_promotion():
@@ -25,6 +28,24 @@ def test_division_2_promotion_is_by_position_bots_included(app, make_user):
     rows = get_division_standings(lg.id)
     assert all(r['is_bot'] for r in rows)
     assert [r['zone'] for r in rows] == ['promotion'] * 2 + ['mid'] * 14
+
+
+def test_division_2_relegation_appears_with_division_3():
+    z = _zones(2, has_lower=True)
+    assert z[:2] == ['promotion'] * 2
+    assert z[2:12] == ['mid'] * 10
+    assert z[12:] == ['relegation'] * 4
+
+
+def test_standings_division_2_red_only_once_division_3_exists(app, make_user):
+    _league(make_user, 'Primera', 1)
+    seg = _league(make_user, 'SegundaA', 2)
+    zones = lambda: [r['zone'] for r in get_division_standings(seg.id)]
+    assert 'relegation' not in zones()
+    tercera = _league(make_user, 'TerceraA', 3)
+    assert zones() == ['promotion'] * 2 + ['mid'] * 10 + ['relegation'] * 4
+    t = [r['zone'] for r in get_division_standings(tercera.id)]
+    assert t == ['promotion'] * 2 + ['mid'] * 14
 
 
 def test_division_2_promotion_top_2_no_relegation():
