@@ -50,8 +50,8 @@
             <li>Cada liga está formada por <strong>16 jugadores</strong>.</li>
             <li>Al final de cada vuelta (15 jornadas) se producen ascensos y descensos:
               <ul class="points-modal__list points-modal__list--inner">
-                <li>Top 4 → suben de división</li>
-                <li>Últimos 4 → bajan de división</li>
+                <li>División 1: los 4 últimos → bajan a División 2</li>
+                <li>División 2: los 2 primeros de cada grupo → suben a División 1</li>
               </ul>
             </li>
           </ul>
@@ -1717,7 +1717,7 @@
             <tr><th>#</th><th>Usuario</th><th>PJ</th><th>G</th><th>E</th><th>P</th><th>Pts</th></tr>
           </thead>
           <tbody>
-            ${t.map(n=>ua(n,e)).join("")}
+            ${t.map((n,i,o)=>ua(n,e,o[i-1])).join("")}
           </tbody>
         </table>
       </div>
@@ -1735,7 +1735,7 @@
               <tr><th>#</th><th>Usuario</th><th>PJ</th><th>G</th><th>E</th><th>P</th><th>Pts</th></tr>
             </thead>
             <tbody>
-              ${e.standings.map(s=>ua(s,a)).join("")}
+              ${e.standings.map((s,n,i)=>ua(s,a,i[n-1])).join("")}
             </tbody>
           </table>
         </div>
@@ -1744,11 +1744,11 @@
   `}function Z(e){return String(e||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;")}function ca(e,a){let t=document.getElementById("userCtxMenu");t||(t=document.createElement("div"),t.id="userCtxMenu",t.className="user-ctx-menu hidden",t.innerHTML=`
       <a class="user-ctx-menu__item" id="ctxProfile" href="#">👤 Ver jugador</a>
       <button class="user-ctx-menu__item" id="ctxMessage">💬 Enviar mensaje</button>
-    `,document.body.appendChild(t),document.addEventListener("click",s=>{!s.target.closest("#userCtxMenu")&&!s.target.closest(".user-link")&&t.classList.add("hidden")},!0)),e.addEventListener("click",s=>{const n=s.target.closest(".user-link");if(!n)return;s.stopPropagation();const i=n.dataset.userId,o=n.getBoundingClientRect();t.querySelector("#ctxProfile").href=`#/jugador/${i}`,t.querySelector("#ctxMessage").onclick=()=>{t.classList.add("hidden"),window.location.hash=`/mensajes/${i}`},t.classList.remove("hidden");const r=180;let l=o.left;l+r>window.innerWidth-8&&(l=window.innerWidth-r-8),t.style.top=`${o.bottom+window.scrollY+4}px`,t.style.left=`${l}px`})}function ua(e,a){const t=a&&e.user_id===a.id,s=e.zone==="promotion"?"background:rgba(0,255,135,0.08)":e.zone==="relegation"?"background:rgba(255,56,96,0.08)":"";return`
-    ${e.pos===5?'<tr class="div-separator div-separator--top"><td colspan="7"></td></tr>':e.pos===13?'<tr class="div-separator div-separator--bottom"><td colspan="7"></td></tr>':""}
-    <tr class="${t?"ranking-table__row--me":""}" style="${s}">
+    `,document.body.appendChild(t),document.addEventListener("click",s=>{!s.target.closest("#userCtxMenu")&&!s.target.closest(".user-link")&&t.classList.add("hidden")},!0)),e.addEventListener("click",s=>{const n=s.target.closest(".user-link");if(!n)return;s.stopPropagation();const i=n.dataset.userId,o=n.getBoundingClientRect();t.querySelector("#ctxProfile").href=`#/jugador/${i}`,t.querySelector("#ctxMessage").onclick=()=>{t.classList.add("hidden"),window.location.hash=`/mensajes/${i}`},t.classList.remove("hidden");const r=180;let l=o.left;l+r>window.innerWidth-8&&(l=window.innerWidth-r-8),t.style.top=`${o.bottom+window.scrollY+4}px`,t.style.left=`${l}px`})}function ua(e,a,t){const s=a&&e.user_id===a.id,n=e.zone==="promotion"?"background:rgba(0,255,135,0.08)":e.zone==="relegation"?"background:rgba(255,56,96,0.08)":"";return`
+    ${t&&t.zone==="promotion"&&e.zone!=="promotion"?'<tr class="div-separator div-separator--top"><td colspan="7"></td></tr>':t&&t.zone!=="relegation"&&e.zone==="relegation"?'<tr class="div-separator div-separator--bottom"><td colspan="7"></td></tr>':""}
+    <tr class="${s?"ranking-table__row--me":""}" style="${n}">
       <td class="ranking-table__pos" data-pos="${e.pos}">${e.pos}</td>
-      <td class="ranking-table__user-cell">${t||e.is_bot?`<span class="ranking-table__username">${Z(e.username)}</span>`:`<button class="user-link ranking-table__username" data-user-id="${e.user_id}">${Z(e.username)}</button>`}</td>
+      <td class="ranking-table__user-cell">${s||e.is_bot?`<span class="ranking-table__username">${Z(e.username)}</span>`:`<button class="user-link ranking-table__username" data-user-id="${e.user_id}">${Z(e.username)}</button>`}</td>
       <td class="ranking-table__stat">${e.pj}</td>
       <td class="ranking-table__stat">${e.g}</td>
       <td class="ranking-table__stat">${e.e}</td>
@@ -1986,7 +1986,7 @@
         ${i}
         ${o?`<div class="ach__note">${o}</div>`:""}
       </div>
-    </div>`}const Ve=e=>()=>{window.location.hash=e},os={"/":ja,"/login":Ca,"/register":Ba,"/quiniela":Ve("/jornada"),"/resultados":Ve("/tabla-v2"),"/ranking":Ma,"/tablon":Le,"/ligas":Da,"/ligas/:id":qa,"/perfil":Na,"/campeon":za,"/admin":Va,"/forgot-password":mt,"/reset-password":pt,"/unirse":_t,"/jugador/:id":gt,"/jornada":ht,"/duelo":Bt,"/tabla-v2":qt,"/mensajes":Fe,"/mensajes/:userId":Fe,"/stats":ma};function rs(e){for(const[a,t]of Object.entries(os)){const s=[],n=new RegExp("^"+a.replace(/:([^/]+)/g,(o,r)=>(s.push(r),"([^/]+)"))+"$"),i=e.match(n);if(i){const o={};return s.forEach((r,l)=>{o[r]=i[l+1]}),{handler:t,params:o}}}return null}const Ge=()=>document.getElementById("mainContent"),x={init(){window.addEventListener("hashchange",()=>this.resolve()),this.resolve()},navigate(e){window.location.hash=e},resolve(){const e=window.location.hash.slice(1)||"/",[a,t]=e.split("?"),s=Object.fromEntries(new URLSearchParams(t||"")),n=rs(a);if(!n){Ge().innerHTML='<div class="error-page"><h2>Página no encontrada</h2><a href="#/">Volver al inicio</a></div>';return}const{handler:i,params:o}=n;if(["/perfil","/admin","/jornada","/duelo","/tabla-v2","/mensajes","/stats"].includes(a)&&!w.isLoggedIn()){this.navigate("/login");return}if(a==="/admin"&&!w.isAdmin()){this.navigate("/");return}const l=document.createElement("div");l.className="route-view",l.innerHTML='<div class="loading"><div class="loading__spinner"></div></div>',Ge().replaceChildren(l),i(l,{params:o,query:s})}};let te=[],K=null,G=null,ge=!1;async function ds(){document.documentElement.dataset.build="2026-12-20T19",await w.init(),x.init(),us(),ls(),_s()}function va(){return localStorage.getItem("pwa_installed")==="true"||window.matchMedia("(display-mode: standalone)").matches||window.navigator.standalone===!0}function ls(){window.addEventListener("beforeinstallprompt",e=>{e.preventDefault(),!va()&&(K=e,cs())}),window.addEventListener("appinstalled",()=>{var e;localStorage.setItem("pwa_installed","true"),K=null,(e=document.getElementById("installBanner"))==null||e.remove()})}function cs(){if(va()||sessionStorage.getItem("installBannerDismissed"))return;const e=document.createElement("div");e.id="installBanner",e.className="install-banner",e.innerHTML=`
+    </div>`}const Ve=e=>()=>{window.location.hash=e},os={"/":ja,"/login":Ca,"/register":Ba,"/quiniela":Ve("/jornada"),"/resultados":Ve("/tabla-v2"),"/ranking":Ma,"/tablon":Le,"/ligas":Da,"/ligas/:id":qa,"/perfil":Na,"/campeon":za,"/admin":Va,"/forgot-password":mt,"/reset-password":pt,"/unirse":_t,"/jugador/:id":gt,"/jornada":ht,"/duelo":Bt,"/tabla-v2":qt,"/mensajes":Fe,"/mensajes/:userId":Fe,"/stats":ma};function rs(e){for(const[a,t]of Object.entries(os)){const s=[],n=new RegExp("^"+a.replace(/:([^/]+)/g,(o,r)=>(s.push(r),"([^/]+)"))+"$"),i=e.match(n);if(i){const o={};return s.forEach((r,l)=>{o[r]=i[l+1]}),{handler:t,params:o}}}return null}const Ge=()=>document.getElementById("mainContent"),x={init(){window.addEventListener("hashchange",()=>this.resolve()),this.resolve()},navigate(e){window.location.hash=e},resolve(){const e=window.location.hash.slice(1)||"/",[a,t]=e.split("?"),s=Object.fromEntries(new URLSearchParams(t||"")),n=rs(a);if(!n){Ge().innerHTML='<div class="error-page"><h2>Página no encontrada</h2><a href="#/">Volver al inicio</a></div>';return}const{handler:i,params:o}=n;if(["/perfil","/admin","/jornada","/duelo","/tabla-v2","/mensajes","/stats"].includes(a)&&!w.isLoggedIn()){this.navigate("/login");return}if(a==="/admin"&&!w.isAdmin()){this.navigate("/");return}const l=document.createElement("div");l.className="route-view",l.innerHTML='<div class="loading"><div class="loading__spinner"></div></div>',Ge().replaceChildren(l),i(l,{params:o,query:s})}};let te=[],K=null,G=null,ge=!1;async function ds(){document.documentElement.dataset.build="2026-12-29T10",await w.init(),x.init(),us(),ls(),_s()}function va(){return localStorage.getItem("pwa_installed")==="true"||window.matchMedia("(display-mode: standalone)").matches||window.navigator.standalone===!0}function ls(){window.addEventListener("beforeinstallprompt",e=>{e.preventDefault(),!va()&&(K=e,cs())}),window.addEventListener("appinstalled",()=>{var e;localStorage.setItem("pwa_installed","true"),K=null,(e=document.getElementById("installBanner"))==null||e.remove()})}function cs(){if(va()||sessionStorage.getItem("installBannerDismissed"))return;const e=document.createElement("div");e.id="installBanner",e.className="install-banner",e.innerHTML=`
     <span class="install-banner__text">📱 Instala PickGoal en tu móvil</span>
     <div class="install-banner__actions">
       <button class="install-banner__btn install-banner__btn--primary" id="installBtn">Instalar</button>
