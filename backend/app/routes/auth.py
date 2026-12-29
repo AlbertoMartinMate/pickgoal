@@ -4,7 +4,7 @@ import re
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import (create_access_token, jwt_required,
                                  get_jwt_identity)
-from app.names import public_name
+from app.names import public_name, has_visible_part, public_name_owner
 from itsdangerous import URLSafeTimedSerializer, SignatureExpired, BadSignature
 from flask import current_app
 from app import db, bcrypt
@@ -36,6 +36,13 @@ def register():
         return jsonify({'error': 'La contraseña debe tener al menos 6 caracteres'}), 400
     if User.query.filter_by(username=username).first():
         return jsonify({'error': 'El nombre de usuario ya está en uso'}), 409
+    # Si el nombre es un correo, los demás solo ven lo anterior a la @:
+    # no puede verse igual que el de otro usuario (los existentes no se tocan).
+    if not has_visible_part(username):
+        return jsonify({'error': 'El nombre de usuario debe tener algo antes de la @'}), 400
+    if public_name_owner(username, (n for (n,) in db.session.query(User.username))):
+        return jsonify({'error': f'Ese nombre se mostraría como «{public_name(username)}», '
+                                 'que ya usa otro jugador. Elige otro nombre.'}), 409
     if User.query.filter_by(email=email).first():
         return jsonify({'error': 'El email ya está registrado'}), 409
 

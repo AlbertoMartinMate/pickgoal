@@ -130,3 +130,68 @@ def test_frontend_own_name_uses_display_name():
             if re.search(r'\b(me|user)\.username\b', line):
                 offenders.append(f'{f.relative_to(FRONT)}:{i}: {line.strip()}')
     assert offenders == [], '\n'.join(offenders)
+
+
+# ── (a) Registro: no se puede elegir un nombre que se vería igual que otro ────
+
+def _register(app, username, email=None):
+    email = email or f'{abs(hash(username)) % 10**8}@ejemplo.com'
+    return app.test_client().post('/api/auth/register', json={
+        'username': username, 'email': email, 'password': 'secreto1'})
+
+
+@pytest.mark.parametrize('existing, new', [
+    ('flowzeta34@gmail.com', 'flowzeta34'),          # sin @ contra uno enmascarado
+    ('flowzeta34', 'flowzeta34@otro.com'),           # con @ contra uno sin @
+    ('luca@vige.it', 'luca@gmail.com'),              # los dos enmascarados
+    ('luca@vige.it', 'luca @hotmail.com'),           # espacios antes de la @
+])
+def test_register_rejects_masked_collision(app, make_user, existing, new):
+    make_user(existing)
+    db.session.commit()
+    resp = _register(app, new)
+    assert resp.status_code == 409
+    err = resp.get_json()['error']
+    assert 'se mostraría como' in err and public_name(existing) in err
+    from app.models import User
+    assert User.query.filter_by(username=new).first() is None
+
+
+def test_register_rejects_empty_visible_name(app):
+    resp = _register(app, '@solo-dominio.com')
+    assert resp.status_code == 400
+    assert 'antes de la @' in resp.get_json()['error']
+
+
+def test_register_exact_duplicate_keeps_old_message(app, make_user):
+    make_user('martin')
+    db.session.commit()
+    resp = _register(app, 'martin')
+    assert resp.status_code == 409
+    assert resp.get_json()['error'] == 'El nombre de usuario ya está en uso'
+
+
+def test_register_email_name_without_conflict_ok(app, make_user):
+    make_user('flowzeta34@gmail.com')
+    db.session.commit()
+    resp = _register(app, 'otro@gmail.com', email='otro@gmail.com')
+    assert resp.status_code == 201
+    user = resp.get_json()['user']
+    assert user['username'] == 'otro@gmail.com' and user['display_name'] == 'otro'
+
+
+def test_existing_collisions_untouched_and_login_works(app):
+    """Los nombres existentes no se tocan aunque ya chocaran, y el login sigue
+    funcionando con email y con el nombre completo."""
+    from app import bcrypt
+    from app.models import User
+    pw = bcrypt.generate_password_hash('secreto1').decode('utf-8')
+    a = User(username='pepe@a.com', email='pepe@a.com', password_hash=pw)
+    b = User(username='pepe', email='pepe@b.com', password_hash=pw)
+    db.session.add_all([a, b])
+    db.session.commit()
+    client = app.test_client()
+    for ident in ('pepe@a.com', 'pepe'):
+        r = client.post('/api/auth/login', json={'identifier': ident, 'password': 'secreto1'})
+        assert r.status_code == 200, r.get_json()
+    assert {u.username for u in User.query.all()} >= {'pepe@a.com', 'pepe'}

@@ -14,3 +14,17 @@ def public_name(name):
         return name
     shown = name.split('@', 1)[0].strip()
     return shown or FALLBACK
+
+
+def has_visible_part(name):
+    """False si el nombre es '@algo' (no queda nada que mostrar)."""
+    return not name or '@' not in name or bool(name.split('@', 1)[0].strip())
+
+
+def public_name_owner(name, existing_names):
+    """El nombre existente que se mostraría igual que `name`, o None."""
+    shown = public_name(name)
+    for other in existing_names:
+        if public_name(other) == shown:
+            return other
+    return None
