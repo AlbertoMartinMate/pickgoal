@@ -3,6 +3,7 @@ import random
 import string
 import logging
 
+from app.names import public_name
 logger = logging.getLogger(__name__)
 
 BOT_NAMES_V2 = [
@@ -538,7 +539,7 @@ def replace_user_with_bot(user_id, *, account_deletion=False):
 
     for dm in memberships:
         # Generate a unique bot name derived from the replaced user
-        base = (user.username[:8]).rstrip('_').rstrip('.')
+        base = (public_name(user.username)[:8]).rstrip('_').rstrip('.')
         while True:
             suffix = ''.join(random.choices(string.digits, k=2))
             bot_name = f'{base}_{suffix}.'

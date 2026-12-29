@@ -5,6 +5,7 @@ from app import db
 from app.models import User, DivisionMember, League, Jornada, get_user_status
 from app.utils import compute_jornada_score
 
+from app.names import public_name
 clasificacion_bp = Blueprint('clasificacion_v2', __name__)
 
 
@@ -70,7 +71,7 @@ def general_standings():
         standings.append({
             'pos': i + 1,
             'user_id': user.id,
-            'username': user.username,
+            'username': public_name(user.username),
             'country': user.country,
             'is_bot': user.is_bot,
             'pts_general': round(row.total or 0, 2),
@@ -110,7 +111,7 @@ def jornada_standings(jornada_id):
         score = compute_jornada_score(uid, jornada_id)
         standings.append({
             'user_id': user.id,
-            'username': user.username,
+            'username': public_name(user.username),
             'pts': score['total'],
             'is_bot': user.is_bot,
             'status': get_user_status(user.total_points_all_time or 0),

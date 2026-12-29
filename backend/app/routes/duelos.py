@@ -6,6 +6,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from app import db
 from app.models import Duelo, Jornada, JornadaMatch, Match, PredictionV2, DivisionMember, User, DueloCalendar
 
+from app.names import public_name
 logger = logging.getLogger(__name__)
 
 duelos_bp = Blueprint('duelos_v2', __name__)
@@ -134,7 +135,7 @@ def get_current_duelo():
     return jsonify({
         'duelo': {
             **duelo.to_dict(),
-            'rival': {'id': rival.id, 'username': rival.username} if rival else None,
+            'rival': {'id': rival.id, 'username': public_name(rival.username)} if rival else None,
             'my_points': round(my_points, 2),
             'rival_points': round(rival_points, 2),
             'status': status,
@@ -194,7 +195,7 @@ def list_duelos():
             'jornada_date_end': jornada.date_end.replace(tzinfo=timezone.utc).isoformat(),
             'jornada_status': jornada.status,
             'duelo_id': duelo.id,
-            'rival': {'id': rival.id, 'username': rival.username} if rival and not is_bye else None,
+            'rival': {'id': rival.id, 'username': public_name(rival.username)} if rival and not is_bye else None,
             'is_bye': is_bye,
             'my_points': round(my_points or 0, 2),
             'rival_points': round(rival_points or 0, 2),

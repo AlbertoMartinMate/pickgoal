@@ -144,3 +144,14 @@ export function teamLogoHtml(url, size = '') {
   if (!url) return TEAM_LOGO_EMPTY.replace('team-logo ', `team-logo${sizeCls} `);
   return `<img class="team-logo${sizeCls}" src="${url}" alt="" loading="lazy" onerror="this.outerHTML='${TEAM_LOGO_EMPTY.replace('team-logo ', `team-logo${sizeCls} `).replace(/"/g, '&quot;')}'" />`;
 }
+
+/**
+ * Nombre que se muestra de un usuario. Si el nombre es un correo, solo lo
+ * anterior a la '@' (el backend ya lo hace para los demás; esto cubre el
+ * propio usuario, cuyo /auth/me trae el nombre completo). No toca el login.
+ */
+export function displayName(user) {
+  const name = user?.display_name ?? user?.username ?? '';
+  if (!name.includes('@')) return name;
+  return name.split('@')[0].trim() || 'Usuario';
+}

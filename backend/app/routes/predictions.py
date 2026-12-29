@@ -4,6 +4,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from app import db
 from app.models import Prediction, Match, User, ChampionPrediction
 
+from app.names import public_name
 predictions_bp = Blueprint('predictions', __name__)
 
 # Fecha de inicio del torneo: 11 junio 2026 21:00 UTC (primer partido)
@@ -130,7 +131,7 @@ def get_user_predictions(target_user_id):
     return jsonify({
         'user': {
             'id': target.id,
-            'username': target.username,
+            'username': public_name(target.username),
             'country': target.country,
             'total_points': total_points,
             'correct_results': correct_results,

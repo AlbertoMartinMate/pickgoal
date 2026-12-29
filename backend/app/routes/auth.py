@@ -4,6 +4,7 @@ import re
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import (create_access_token, jwt_required,
                                  get_jwt_identity)
+from app.names import public_name
 from itsdangerous import URLSafeTimedSerializer, SignatureExpired, BadSignature
 from flask import current_app
 from app import db, bcrypt
@@ -198,7 +199,7 @@ def ranking():
 @jwt_required()
 def users_for_mentions():
     users = User.query.filter_by(is_bot=False).order_by(User.username).all()
-    return jsonify({'users': [{'id': u.id, 'username': u.username} for u in users]}), 200
+    return jsonify({'users': [{'id': u.id, 'username': public_name(u.username)} for u in users]}), 200
 
 
 @auth_bp.route('/users', methods=['GET'])
@@ -262,7 +263,7 @@ def toggle_admin(uid):
     target = User.query.get_or_404(uid)
     target.is_admin = not target.is_admin
     db.session.commit()
-    return jsonify({'user': target.to_dict()}), 200
+    return jsonify({'user': target.to_dict(include_email=True)}), 200
 
 
 @auth_bp.route('/users/<int:uid>/toggle-mute', methods=['PATCH'])
@@ -275,7 +276,7 @@ def toggle_mute(uid):
     target = User.query.get_or_404(uid)
     target.is_muted = not target.is_muted
     db.session.commit()
-    return jsonify({'user': target.to_dict()}), 200
+    return jsonify({'user': target.to_dict(include_email=True)}), 200
 
 
 @auth_bp.route('/me/email', methods=['PATCH'])

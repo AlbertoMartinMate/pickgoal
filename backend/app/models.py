@@ -2,6 +2,7 @@ from datetime import datetime, timezone, timedelta
 from app import db
 
 
+from app.names import public_name
 STATUSES = [
     (0,    'Rookie',     '🥚'),
     (50,   'Novato',     '👟'),
@@ -55,7 +56,9 @@ class User(db.Model):
         pts_all_time = self.total_points_all_time or 0
         data = {
             'id': self.id,
-            'username': self.username,
+            # Nombre público para los demás; el propio usuario y admin ven el completo.
+            'username': self.username if include_email else public_name(self.username),
+            'display_name': public_name(self.username),
             'country': self.country,
             'is_admin': self.is_admin,
             'is_bot': self.is_bot,
@@ -230,7 +233,7 @@ class League(db.Model):
             'name': self.name,
             'description': self.description,
             'created_by': self.created_by,
-            'creator_username': self.creator.username if self.creator else None,
+            'creator_username': public_name(self.creator.username) if self.creator else None,
             'is_public': self.is_public,
             'is_official': self.is_official,
             'prize': self.prize,
@@ -274,7 +277,7 @@ class BoardMessage(db.Model):
             'user_id': self.user_id,
             'league_id': self.league_id,
             'parent_id': self.parent_id,
-            'username': self.user.username if self.user else 'Desconocido',
+            'username': public_name(self.user.username) if self.user else 'Desconocido',
             'message': self.message if not self.is_deleted else '[Mensaje eliminado]',
             'is_deleted': self.is_deleted,
             'is_pinned': self.is_pinned,
@@ -300,8 +303,8 @@ class PrivateMessage(db.Model):
             'id': self.id,
             'sender_id': self.sender_id,
             'receiver_id': self.receiver_id,
-            'sender_username': self.sender.username if self.sender else 'Desconocido',
-            'receiver_username': self.receiver.username if self.receiver else 'Desconocido',
+            'sender_username': public_name(self.sender.username) if self.sender else 'Desconocido',
+            'receiver_username': public_name(self.receiver.username) if self.receiver else 'Desconocido',
             'message': self.message,
             'is_read': self.is_read,
             'created_at': self.created_at.isoformat(),

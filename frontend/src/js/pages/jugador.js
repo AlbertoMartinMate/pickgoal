@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { formatDate } from '../ui.js';
+import { formatDate, displayName } from '../ui.js';
 
 function getActiveLeagueId() {
   const raw = localStorage.getItem('activeLeagueId');
@@ -24,9 +24,9 @@ export async function renderJugador(el, { params }) {
         <a class="jugador__back" href="#/ranking">← Tabla</a>
 
         <div class="jugador__header">
-          <div class="jugador__avatar">${user.username.charAt(0).toUpperCase()}</div>
+          <div class="jugador__avatar">${displayName(user).charAt(0).toUpperCase()}</div>
           <div class="jugador__info">
-            <h1 class="jugador__name">${user.username}</h1>
+            <h1 class="jugador__name">${displayName(user)}</h1>
             ${user.country ? `<span class="jugador__country">${user.country}</span>` : ''}
           </div>
         </div>

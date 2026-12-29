@@ -1,5 +1,6 @@
 """Stats y Logros del usuario autenticado. Solo lectura: los logros se escriben
 en check_achievements (cierre de jornada / cierre de fase)."""
+from app.names import public_name
 from flask import Blueprint, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
@@ -106,7 +107,7 @@ def my_achievements():
     context = {
         'record': {
             'points': round(record.points, 2),
-            'username': data.real_users[record.user_id].username,
+            'username': public_name(data.real_users[record.user_id].username),
             'jornada': data.jornadas[record.jornada_id].number,
         } if record else None,
         'top3_cut': round(scores[2].points, 2) if len(scores) >= 3 else None,

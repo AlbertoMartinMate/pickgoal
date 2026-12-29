@@ -5,6 +5,7 @@ from sqlalchemy import or_
 from app import db
 from app.models import PrivateMessage, User
 
+from app.names import public_name
 logger = logging.getLogger(__name__)
 messages_bp = Blueprint('messages', __name__)
 
@@ -48,7 +49,7 @@ def list_conversations():
 
         conversations.append({
             'user_id': partner_id,
-            'username': partner.username,
+            'username': public_name(partner.username),
             'last_message': last_msg.message if last_msg else '',
             'last_message_at': last_msg.created_at.isoformat() if last_msg else '',
             'unread_count': unread,
@@ -80,7 +81,7 @@ def get_messages_with(partner_id):
     partner = User.query.get(partner_id)
     return jsonify({
         'messages': [m.to_dict() for m in msgs],
-        'partner': {'id': partner.id, 'username': partner.username} if partner else None,
+        'partner': {'id': partner.id, 'username': public_name(partner.username)} if partner else None,
     }), 200
 
 
@@ -120,7 +121,7 @@ def send_message(partner_id):
         sender = User.query.get(user_id)
         send_push_notification(
             partner_id,
-            f'💬 Mensaje de {sender.username}',
+            f'💬 Mensaje de {public_name(sender.username)}',
             text[:100] + ('…' if len(text) > 100 else ''),
             url=f'https://pickgoal.es/#/mensajes/{user_id}',
         )

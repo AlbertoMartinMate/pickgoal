@@ -2,6 +2,7 @@ import logging
 import math
 from sqlalchemy import or_
 
+from app.names import public_name
 logger = logging.getLogger(__name__)
 
 PROMOTION_SPOTS = 4
@@ -148,7 +149,7 @@ def get_division_standings(league_id):
 
         standings.append({
             'user_id': dm.user_id,
-            'username': user.username,
+            'username': public_name(user.username),
             'is_bot': dm.is_bot,
             'division': dm.division,
             'pj': pj,

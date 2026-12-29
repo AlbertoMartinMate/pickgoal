@@ -2,7 +2,7 @@ import '../sass/main.scss';
 import { router } from './router.js';
 import { auth } from './auth.js';
 import { api } from './api.js';
-import { formatDate } from './ui.js';
+import { formatDate, displayName } from './ui.js';
 
 let userLeagues = [];
 let deferredInstallPrompt = null;
@@ -217,7 +217,7 @@ async function updateNavState() {
 
   if (user) {
     authLinks?.classList.add('hidden');
-    if (navUsername) navUsername.textContent = user.username;
+    if (navUsername) navUsername.textContent = displayName(user);
     userBtn.style.visibility = 'visible';
     console.log('[navbar] userBtn visibility:', userBtn.style.visibility, 'computed:', getComputedStyle(userBtn).visibility, 'offsetWidth:', userBtn.offsetWidth, 'right rect:', userBtn.getBoundingClientRect().right);
     bottomNav?.classList.remove('hidden');

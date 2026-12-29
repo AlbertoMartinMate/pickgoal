@@ -892,10 +892,11 @@ def _push_inactivity_warning(user):
     """Send a push notification warning the user they are about to be removed."""
     try:
         from app.routes.notifications import send_push_notification
+        from app.names import public_name
 
         title = '⚠️ PickGoal — Aviso de inactividad'
         body = (
-            f'Hola {user.username}, llevas 3 jornadas sin pronosticar. '
+            f'Hola {public_name(user.username)}, llevas 3 jornadas sin pronosticar. '
             'Mientras tanto jugamos por ti al azar: ¡vuelve y elige tú!'
         )
         sent = send_push_notification(user.id, title, body)

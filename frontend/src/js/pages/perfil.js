@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { auth } from '../auth.js';
-import { showToast, formatDate, fmtPts } from '../ui.js';
+import { showToast, formatDate, fmtPts, displayName } from '../ui.js';
 
 export async function renderPerfil(el) {
   el.innerHTML = '<div class="loading"><div class="loading__spinner"></div></div>';
@@ -30,9 +30,9 @@ export async function renderPerfil(el) {
 
         <section class="profile-card section">
           <div class="profile-card__info">
-            <div class="profile-card__avatar">${user.username[0].toUpperCase()}</div>
+            <div class="profile-card__avatar">${displayName(user)[0].toUpperCase()}</div>
             <div>
-              <h2>${user.username}</h2>
+              <h2>${displayName(user)}</h2>
               <div class="profile-card__email-row">
                 <p id="emailDisplay">${meUser.email}</p>
                 <button class="btn btn--ghost btn--xs" id="btnEditEmail" title="Cambiar email">✏️</button>

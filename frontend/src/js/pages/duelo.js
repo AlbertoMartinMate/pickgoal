@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import { auth } from '../auth.js';
-import { formatDate, fmtPts, pointsModalHtml, attachPointsModal, teamLogoHtml, WAITING_LIST_TEXT } from '../ui.js';
+import { formatDate, fmtPts, pointsModalHtml, attachPointsModal, teamLogoHtml, WAITING_LIST_TEXT, displayName } from '../ui.js';
 
 let _trackerInterval = null;
 
@@ -144,8 +144,8 @@ async function loadDueloJornada(el, jornadaInfo, me) {
 
       if (!jornadaInfo.is_bye) {
         const rivalName = jornadaInfo.rival?.username ?? '—';
-        refreshTracker(jornadaInfo.jornada_id, me.username, rivalName);
-        _trackerInterval = setInterval(() => refreshTracker(jornadaInfo.jornada_id, me.username, rivalName), 60_000);
+        refreshTracker(jornadaInfo.jornada_id, displayName(me), rivalName);
+        _trackerInterval = setInterval(() => refreshTracker(jornadaInfo.jornada_id, displayName(me), rivalName), 60_000);
       }
     } else {
       content.innerHTML = buildPastDueloHtml(jornadaInfo, duelo, me);
@@ -160,7 +160,7 @@ async function loadDueloJornada(el, jornadaInfo, me) {
 
 function buildActiveDueloHtml(duelo, me) {
   const statusMeta = STATUS_META[duelo.status] ?? STATUS_META.en_curso;
-  const rivalName = duelo.rival ? duelo.rival.username : me.username;
+  const rivalName = duelo.rival ? duelo.rival.username : displayName(me);
   const isBye = !duelo.rival || duelo.rival.id === me.id;
 
   return `
@@ -168,7 +168,7 @@ function buildActiveDueloHtml(duelo, me) {
       <span class="duelo-status ${statusMeta.cls}">${statusMeta.label}</span>
       <div class="duelo-card__matchup">
         <div class="duelo-card__player">
-          <span class="duelo-card__name">${me.username}</span>
+          <span class="duelo-card__name">${displayName(me)}</span>
           <span class="duelo-card__pts">${fmtPts(duelo.my_points)}</span>
         </div>
         <span class="duelo-card__vs">VS</span>
@@ -320,7 +320,7 @@ function buildPastDueloHtml(info, duelo, me) {
       ${resultBadge ? `<span class="duelo-result-badge duelo-result-badge--${info.status}">${resultBadge}</span>` : ''}
       <div class="duelo-card__matchup">
         <div class="duelo-card__player">
-          <span class="duelo-card__name">${me.username}</span>
+          <span class="duelo-card__name">${displayName(me)}</span>
           <span class="duelo-card__pts">${fmtPts(info.my_points)}</span>
         </div>
         <span class="duelo-card__vs">VS</span>

@@ -1,5 +1,6 @@
 import { api } from '../api.js';
 import { auth } from '../auth.js';
+import { displayName } from '../ui.js';
 
 // Stats y Logros: dos pestañas sobre /v2/stats/me y /v2/achievements/me.
 // La pestaña activa vive en la URL (#/stats?tab=logros) sin recargar datos.
@@ -106,9 +107,9 @@ function headerHtml(user, ach) {
   return `
     <section class="stats-hero">
       <div class="stats-hero__top">
-        <div class="stats-hero__avatar" aria-hidden="true">${esc(user.username[0]?.toUpperCase())}</div>
+        <div class="stats-hero__avatar" aria-hidden="true">${esc(displayName(user)[0]?.toUpperCase())}</div>
         <div class="stats-hero__who">
-          <h1 class="stats-hero__name">${esc(user.username)}</h1>
+          <h1 class="stats-hero__name">${esc(displayName(user))}</h1>
           <span class="stats-hero__status">${esc(st.name)}</span>
         </div>
         <div class="stats-hero__trophies" aria-label="${trophies} ${trophies === 1 ? 'trofeo' : 'trofeos'}">

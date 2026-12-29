@@ -6,6 +6,7 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from app import db
 from app.models import BoardMessage, User, LeagueMember, League
 
+from app.names import public_name
 logger = logging.getLogger(__name__)
 
 board_bp = Blueprint('board', __name__)
@@ -112,6 +113,7 @@ def get_mention_count():
                   BoardMessage.user_id != user_id,
                   or_(
                       BoardMessage.message.contains(f'@{user.username}'),
+                      BoardMessage.message.contains(f'@{public_name(user.username)}'),
                       User.is_admin == True
                   )
               ))
@@ -152,6 +154,13 @@ def post_message():
     return jsonify({'message': msg.to_dict()}), 201
 
 
+def _mentioned_users(message, users):
+    """Usuarios mencionados con @nombre, por su nombre completo o por el público
+    (el que ven los demás si su nombre es un correo)."""
+    return [u for u in users
+            if f'@{u.username}' in message or f'@{public_name(u.username)}' in message]
+
+
 def _notify_mentions(message, author_id, league_id):
     """Fire-and-forget push notifications for @username mentions."""
     try:
@@ -177,7 +186,7 @@ def _notify_mentions(message, author_id, league_id):
                     try:
                         send_push_notification(
                             uid,
-                            f'📣 {author.username} — {league_name}',
+                            f'📣 {public_name(author.username)} — {league_name}',
                             snippet,
                             url=tablon_url,
                         )
@@ -187,14 +196,14 @@ def _notify_mentions(message, author_id, league_id):
 
         # Individual @username mentions — handles multi-word usernames (e.g. "Alberto Martin")
         all_users = User.query.filter(User.is_bot == False).all()
-        mentioned_users = [u for u in all_users if f'@{u.username}' in message]
+        mentioned_users = _mentioned_users(message, all_users)
         for mentioned in mentioned_users:
             if mentioned.id == author_id:
                 continue
             try:
                 send_push_notification(
                     mentioned.id,
-                    f'📣 {author.username} te ha mencionado',
+                    f'📣 {public_name(author.username)} te ha mencionado',
                     snippet,
                     url=tablon_url,
                 )

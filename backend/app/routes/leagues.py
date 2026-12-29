@@ -6,6 +6,7 @@ from app import db
 from app.models import League, LeagueMember, User, Prediction
 from app.utils import generate_invite_code
 
+from app.names import public_name
 leagues_bp = Blueprint('leagues', __name__)
 
 SITE_URL = 'https://pickgoal.es'
@@ -258,7 +259,7 @@ def get_league_members(league_id):
     for m in members:
         u = User.query.get(m.user_id)
         if u:
-            result.append({'id': u.id, 'username': u.username})
+            result.append({'id': u.id, 'username': public_name(u.username)})
     return jsonify({'members': result}), 200
 
 
@@ -287,7 +288,7 @@ def league_match_predictions(league_id, match_id):
     for p in preds:
         user = User.query.get(p.user_id)
         data = p.to_dict(reveal_score=reveal)
-        data['username'] = user.username if user else 'Desconocido'
+        data['username'] = public_name(user.username) if user else 'Desconocido'
         result.append(data)
 
     return jsonify({'predictions': result, 'revealed': reveal}), 200

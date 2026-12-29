@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { auth } from '../auth.js';
 import { router } from '../router.js';
-import { showToast } from '../ui.js';
+import { showToast, displayName } from '../ui.js';
 import { maybeShowWelcome } from '../welcome.js';
 
 export function renderLogin(el) {
@@ -46,7 +46,7 @@ export function renderLogin(el) {
     try {
       const { token, user } = await api.auth.login({ identifier, password });
       auth.setUser(user, token);
-      showToast(`¡Bienvenido, ${user.username}!`);
+      showToast(`¡Bienvenido, ${displayName(user)}!`);
       router.navigate('/');
       maybeShowWelcome('/');
     } catch (err) {
