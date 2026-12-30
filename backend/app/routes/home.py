@@ -2,7 +2,8 @@ from datetime import datetime, timezone
 from flask import Blueprint, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from app import db
-from app.models import DivisionMember, League, Jornada, JornadaMatch, PredictionV2
+from app.match_order import match_started, ordered_jornada_matches
+from app.models import DivisionMember, League, Jornada, PredictionV2
 
 home_bp = Blueprint('home', __name__)
 
@@ -67,7 +68,8 @@ def _upcoming_jornada_matches(user_id):
     if not jornada:
         return []
 
-    jm_list = JornadaMatch.query.filter_by(jornada_id=jornada.id).all()
+    # Solo los que aún no han empezado, del más próximo al más tardío
+    jm_list = [jm for jm in ordered_jornada_matches(jornada.id, now) if not match_started(jm.match, now)]
     predicted_jm_ids = {
         p.jornada_match_id
         for p in PredictionV2.query.filter_by(user_id=user_id).filter(

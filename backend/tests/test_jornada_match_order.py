@@ -1,5 +1,6 @@
 """Orden de los partidos en Pronósticos: primero los no empezados (del más
-próximo al más tardío) y al final los empezados o terminados."""
+próximo al más tardío) y al final los empezados o terminados. En "Próximos
+partidos" de Inicio, el mismo orden pero sin los empezados."""
 from datetime import datetime, timedelta
 
 import pytest
@@ -78,3 +79,50 @@ def test_desempate_por_competicion_y_luego_id(add_match, order, minutes):
     add_match('laliga_1', minutes, comp='LaLiga')
     add_match('laliga_2', minutes, comp='LaLiga')
     assert order() == ['laliga_1', 'laliga_2', 'serie_a', 'sin_competicion']
+
+
+@pytest.fixture
+def home_order(app, division):
+    def _order():
+        headers = {'Authorization': f"Bearer {create_access_token(str(division['a'].id))}"}
+        data = app.test_client().get('/api/home/summary', headers=headers).get_json()
+        return [x['match']['home_team'] for x in data['upcoming_matches']]
+    return _order
+
+
+def test_inicio_solo_no_empezados_por_hora(add_match, home_order):
+    add_match('pasado_manana', 2880)
+    add_match('terminado', -1440, status='finished')
+    add_match('en_juego', -30, status='live')
+    add_match('ya_es_la_hora', -1)                  # aún sin sincronizar
+    add_match('adelantado', 5, status='live')
+    add_match('manana', 1440)
+    add_match('bloqueado', 10)                      # bloqueado, pero no empezado
+    assert home_order() == ['bloqueado', 'manana', 'pasado_manana']
+
+
+def test_inicio_mismo_desempate_que_pronosticos(add_match, order, home_order):
+    add_match('sin_competicion', 600)
+    add_match('serie_a', 600, comp='Serie A')
+    add_match('laliga_1', 600, comp='LaLiga')
+    add_match('laliga_2', 600, comp='LaLiga')
+    assert home_order() == ['laliga_1', 'laliga_2', 'serie_a', 'sin_competicion'] == order()
+
+
+def test_inicio_vacio_si_todos_han_empezado(add_match, home_order):
+    add_match('terminado', -1440, status='finished')
+    add_match('en_juego', -30, status='live')
+    assert home_order() == []
+
+
+def test_inicio_mantiene_si_esta_predicho(app, division, add_match):
+    from app.models import JornadaMatch, PredictionV2
+    add_match('sin_predecir', 1440)
+    add_match('predicho', 60)
+    jm = JornadaMatch.query.order_by(JornadaMatch.id.desc()).first()
+    db.session.add(PredictionV2(user_id=division['a'].id, jornada_match_id=jm.id, predicted_result='1'))
+    db.session.commit()
+    headers = {'Authorization': f"Bearer {create_access_token(str(division['a'].id))}"}
+    data = app.test_client().get('/api/home/summary', headers=headers).get_json()
+    assert [(x['match']['home_team'], x['has_prediction']) for x in data['upcoming_matches']] == [
+        ('predicho', True), ('sin_predecir', False)]

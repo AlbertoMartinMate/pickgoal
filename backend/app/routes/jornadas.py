@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from app import db
+from app.match_order import ordered_jornada_matches
 from app.models import Jornada, JornadaMatch, PredictionV2, Duelo, User
 
 jornadas_bp = Blueprint('jornadas_v2', __name__)
@@ -34,29 +35,9 @@ def _first_match_datetime(jornada):
     return jm.match.match_datetime.replace(tzinfo=timezone.utc) if jm else None
 
 
-def _match_order_key(jm, now):
-    """Orden en Pronósticos: primero los no empezados y al final los empezados o
-    terminados; dentro de cada bloque por hora de inicio, competición (los que no
-    tienen, al final) e id. Un partido bloqueado que aún no ha empezado no baja."""
-    match = jm.match
-    kickoff = match.match_datetime.replace(tzinfo=timezone.utc)
-    started = match.status != 'scheduled' or now >= kickoff
-    comp = match.competition
-    return (started, kickoff, comp is None, comp.name if comp else '', match.id)
-
-
 def _build_jornada_payload(jornada, user_id):
     """Builds the full payload for a single jornada (matches + odds + predictions)."""
-    from app.models import Match
-    from sqlalchemy.orm import joinedload
-    jornada_matches = (
-        JornadaMatch.query
-        .filter_by(jornada_id=jornada.id)
-        .options(joinedload(JornadaMatch.match).joinedload(Match.competition))
-        .all()
-    )
-    now = datetime.now(timezone.utc)
-    jornada_matches.sort(key=lambda jm: _match_order_key(jm, now))
+    jornada_matches = ordered_jornada_matches(jornada.id, datetime.now(timezone.utc))
     user_preds = {
         p.jornada_match_id: p
         for p in PredictionV2.query.filter_by(user_id=user_id).filter(
