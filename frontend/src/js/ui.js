@@ -54,7 +54,7 @@ export function pointsModalHtml() {
             <li>Si aciertas el resultado (1X2), ganas <strong>unidades × cuota</strong> del partido.</li>
             <li>Las unidades que no uses se convierten directamente en puntos.</li>
             <li class="points-modal__note">Si un partido se cancela, sus unidades van al bote de "no usadas".</li>
-            <li class="points-modal__note">⚠️ Si no predices un partido → <strong>-1 punto</strong> de penalización (mínimo 0).</li>
+            <li class="points-modal__note">Los partidos sin pronosticar reciben un pronóstico aleatorio de hasta 2 unidades, poco antes del inicio de cada uno. Cuando se agotan las 20 unidades (puede ocurrir a mitad de jornada) o si estás en lista de espera, cada partido sin pronosticar da <strong>−1 pt</strong>.</li>
             <li>🎯 <strong>Bonificación por aciertos:</strong>
               <ul class="points-modal__list points-modal__list--inner">
                 <li>8/10 → <strong>+2 pts</strong></li>

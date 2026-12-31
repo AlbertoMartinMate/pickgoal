@@ -10,9 +10,21 @@ let totalUnits = 0;
 let lastOpenMatchId = null;
 let currentJornadaData = null;
 let openMatchesForSave = [];
+let userHasDivision = null; // null = desconocido (default versión A); false = lista de espera
 
 export async function renderJornada(el) {
   el.innerHTML = '<div class="loading"><div class="loading__spinner"></div></div>';
+  userHasDivision = null;
+
+  // No bloqueante: se resuelve en paralelo con la carga de la pantalla.
+  // Si falla o no llega antes de guardar, userHasDivision queda null → versión A.
+  api.clasificacion.division()
+    .then(d => {
+      if (d && d.league_id === null) userHasDivision = false;
+      else if (d && d.league_id != null) userHasDivision = true;
+      // undefined, campo ausente o respuesta vacía → queda null → versión A
+    })
+    .catch(() => {});
 
   try {
     const { jornadas } = await api.jornada.list();
@@ -360,10 +372,12 @@ function updateSaveAllBtn() {
 async function saveAllPredictions() {
   const missing = openMatchesForSave.filter(m => !state[m.jornada_match_id]?.predicted_result);
   if (missing.length > 0) {
-    const confirmed = confirm(
-      `⚠️ Te quedan ${missing.length} partido${missing.length !== 1 ? 's' : ''} sin predecir (−1 pt cada uno).\n\n¿Guardar igualmente?`
-    );
-    if (!confirmed) return;
+    const n = missing.length;
+    const s = n !== 1 ? 's' : '';
+    const msg = userHasDivision === false
+      ? `${n} partido${s} sin predecir. En lista de espera no se generan pronósticos automáticos, así que recibirás −1 pt por cada uno.\n\n¿Guardar igualmente?`
+      : `${n} partido${s} sin predecir. Poco antes del inicio de cada uno se generará un pronóstico aleatorio con un máximo de 2 unidades. Cuando se agoten las unidades, los partidos restantes darán −1 pt (puede ocurrir a mitad de jornada).\n\n¿Guardar igualmente?`;
+    if (!confirm(msg)) return;
   }
 
   if (totalUnits > MAX_UNITS) {
